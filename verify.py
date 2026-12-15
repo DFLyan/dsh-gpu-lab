@@ -93,6 +93,19 @@ def verify(home):
         assert job['gpus'] == [0, 11] and job['step'] == 3 and job['saved'] == 2
         assert job['loss'] == '0.6' and job['eta'] - result['at'] in (13, 14)
         assert result['cards'][1]['locked']
+        label = folder.parent / 'gpu-lab.json'
+        label.write_text('{"summary":"Validation run"}')
+        assert probe()['jobs'][0]['summary'] == 'Validation run'
+        label.write_text('invalid')
+        assert 'summary' not in probe()['jobs'][0]
+        plan = dict(id='123456789abc', status='queued', vm='local', gpus=[11,0], name='Vision baseline')
+        sample = {'local': dict(vm='local', jobs=[job])}
+        lab['attach_titles'](sample, [plan])
+        assert 'summary' not in job  # same GPU set alone is not evidence
+        for vm, expected in [('other',None), ('local','Vision baseline')]:
+            probe.__globals__['describe_run'](job, None, roots / ('gpu-lab-' + plan['id']))
+            lab['attach_titles'](sample, [dict(plan,vm=vm)])
+            assert job.get('summary') == expected
         os.utime(log, (1, 1))
         assert 'eta' not in probe()['jobs'][0]
         outside = home / 'outside.log'

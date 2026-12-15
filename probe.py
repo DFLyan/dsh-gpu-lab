@@ -54,7 +54,28 @@ def loss_text(value):
     return None
 
 
+def describe_run(job, log, out):
+    # Never copy arbitrary directory names, command-line arguments or log lines into titles.
+    folders = [p for p in (allowed(out), allowed(log.parent) if log else None) if p]
+    ids = {part[8:] for folder in folders for part in folder.parts
+           if re.fullmatch(r'gpu-lab-[a-f0-9]{12}', part)}
+    if len(ids) == 1:
+        job['plan_hint'] = ids.pop()
+    for folder in folders:
+        try:
+            raw, _ = read_tail(folder / 'gpu-lab.json', 2048)
+            if not raw:
+                continue
+            title = json.loads(raw).get('summary')
+            if isinstance(title, str) and title.isprintable() and 0 < len(title.strip()) <= 120:
+                job['summary'] = title.strip()
+                break
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
 def enrich(job, log, out, warnings):
+    describe_run(job, log, out)
     text, modified = read_tail(log)
     job.update(log='log' if text else '', out='output' if out else '', step=None, loss=None)
     folder = allowed(out)

@@ -32,6 +32,10 @@ Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, d
 - **Queue / Timeline:** plans registered by cooperating agents; no inference from chat history, arbitrary scripts or scheduler queues. The timeline uses Unix seconds for planned start, minutes for planned duration and the viewer's local time. Incomplete times have no bar.
 - **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%) and compute activity on a reserved card. Warnings are not proof of failure.
 
+## Running job titles
+
+Inside an allowed root, put `gpu-lab.json` containing `{"summary":"Image classifier · frozen backbone"}` in the output or log directory (single-line label, 120 characters, file ≤2 KiB). Alternatively include a directory named `gpu-lab-<plan ID>` in the output or log directory path. A queued plan's title is reused only when the ID, host and GPU set match. Explicit summaries win. Otherwise the UI infers a task type from the program name and shows GPU count, known step budget and PID. Labels are shared; keep secrets out.
+
 ## Agent coordination
 
 Ask an agent to query `gpu_lab` before creating a plan. Example tool input (does not start a job):

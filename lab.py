@@ -183,6 +183,16 @@ def store(args, session, hosts, configured=None):
         db.close()
 
 
+def attach_titles(hosts, tasks):
+    plans = {t['id']: t for t in tasks if t['status'] == 'queued'}
+    for host in hosts.values():
+        for job in host['jobs']:
+            plan = plans.get(job.pop('plan_hint', None))
+            if (plan and plan['vm'] == host['vm'] and set(plan['gpus']) == set(job['gpus'])
+                    and not job.get('summary')):
+                job.update(summary=plan['name'], plan_id=plan['id'])
+
+
 def run(args, session):
     action = args['action']
     configured = config() if action in ('snapshot', 'check', 'reserve', 'register', 'update') else {}
@@ -197,6 +207,7 @@ def run(args, session):
         hosts[vm] = machine(configured[vm])
     tasks = store(args, session, hosts, configured)
     if action == 'snapshot':
+        attach_titles(hosts, tasks)
         return dict(hosts=list(hosts.values()), tasks=tasks, at=int(time.time()))
     return tasks
 

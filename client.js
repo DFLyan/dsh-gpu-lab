@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   const R = require('react'), h = R.createElement, id = 'dsh-gpu-lab'
   const tabs = ['overview','running','queue','chart','alerts']
   const messages = {
+    training:['训练','Training'],evaluation:['评测','Evaluation'],inference:['推理','Inference'],compute:['计算任务','Compute job'],process:['进程','Process'],
     title:['GPU 实验中心','GPU Lab'], overview:['算力总览','Overview'], running:['运行任务','Running'], queue:['实验队列','Queue'], chart:['甘特排期','Timeline'], alerts:['异常中心','Alerts'],
     setup:['首次配置','Setup'], guide:['在运行 DSH 的主机上创建下列配置文件。省略配置时只采集本机；按需增加主机及日志目录。','Create this file on the DSH host. Without configuration only local GPUs are monitored. Add hosts and log directories as needed.'],
     hint:['每台主机使用唯一 ID。SSH 别名需预先配置免交互登录和已验证的主机密钥；不要在此填写密码。各主机需要 Python 3 和 nvidia-smi。保存后刷新。','Give hosts unique IDs. Set up non-interactive SSH and verify host keys separately. Never put passwords here. Each host needs Python 3 and nvidia-smi. Refresh after saving.'],
@@ -27,7 +28,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   function demoSnapshot() {
     const at = Math.floor(Date.now()/1000)
     const card = (i,util,used,temp) => ({i,util,used,total:24576,temp,pids:util?[900+i]:[]})
-    const job = {name:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
+    const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
     return {at,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
       {vm:'node2',host:'demo-02',cards:[card(0,0,0,31),card(1,0,0,33),card(2,0,0,32)],jobs:[]}],tasks:[
       {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',start:at+3600,minutes:45},
@@ -75,6 +76,11 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       const unknown=t('unknown'), time=x=>x?new Date(x*1000).toLocaleString(undefined,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):unknown
       const percent=c=>c.total>0&&c.used!=null?100*c.used/c.total:null
       const place=x=>x.vm+' · GPU '+x.gpus.join(', ')
+      function jobTitle(j) {
+        if(j.summary) return j.summary
+        const kind=/eval|valid|benchmark/i.test(j.name)?'evaluation':/infer|predict|generate/i.test(j.name)?'inference':/train|fit/i.test(j.name)?'training':'compute'
+        return [t(kind), `${j.gpus.length} GPU`, j.total>0?`${j.total} steps`:null, `PID ${j.parent}`].filter(Boolean).join(' · ')
+      }
       if(data&&!cards.length) alerts.push(t('noCards'))
       for(const m of hosts) for(const c of m.cards||[]) {
         const key=m.vm+' · GPU '+c.i+' · '
@@ -94,7 +100,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       }
       function running() {
         return [title(t('running')+' · '+jobs.length),!jobs.length&&small(t(cards.length?'noJobs':'noCards')),...jobs.map(j=>section(
-          line(bold(j.name),tag(place(j))),line(`Step ${j.step??unknown} / ${j.total??unknown}`,bold(t('remaining')+' '+(j.eta>at?Math.ceil((j.eta-at)/60)+' '+t('min'):unknown))),
+          line(bold(jobTitle(j)),tag(place(j))),small(`${t('process')}: ${j.name}${j.plan_id?' · ID '+j.plan_id:''}`),line(`Step ${j.step??unknown} / ${j.total??unknown}`,bold(t('remaining')+' '+(j.eta>at?Math.ceil((j.eta-at)/60)+' '+t('min'):unknown))),
           j.step!=null&&j.total>0&&bar(100*j.step/j.total),line('Loss '+(j.loss??unknown),small(j.speed?j.speed+' s/step · '+(j.basis||''):'—'),bold('ETA '+time(j.eta))),
           details(t('evidence'),div('','PID '+(j.pids||[]).join(', ')),div('',t('log')+': '+(j.log||unknown)),div('','Trainer: '+(j.state||unknown)+' · '+t('saved')+' '+(j.saved??unknown)))))]
       }
@@ -108,7 +114,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
           })]
       }
       function chart() {
-        const rows=[...jobs.map(j=>({...j,start:at,end:j.eta,kind:'running'})),...active.map(x=>({...x,end:x.start&&x.minutes?x.start+x.minutes*60:0,kind:x.status}))]
+        const rows=[...jobs.map(j=>({...j,name:jobTitle(j),start:at,end:j.eta,kind:'running'})),...active.map(x=>({...x,end:x.start&&x.minutes?x.start+x.minutes*60:0,kind:x.status}))]
         const valid=rows.filter(x=>x.start&&x.end>x.start),lo=Math.min(at,...valid.map(x=>x.start)),hi=Math.max(at+3600,...valid.map(x=>x.end))
         return [div('notice',t('schedule')),section(line(...[0,.25,.5,.75,1].map(n=>small(time(lo+n*(hi-lo))))),
           ...rows.map(x=>div('row',line(bold(x.name+' · '+place(x)),tag(t(x.kind))),x.start>0&&x.end>x.start&&bar(100*(x.end-x.start)/(hi-lo),'axis '+(x.kind==='running'?'':'violet'),100*(x.start-lo)/(hi-lo)),small(time(x.start)+' → '+time(x.end)))),!rows.length&&small(t('empty')))]
