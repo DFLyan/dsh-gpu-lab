@@ -1,0 +1,6 @@
+{
+  "hosts": [
+    {"id": "local", "roots": []},
+    {"id": "node2", "ssh": "gpu-box", "roots": ["/data/runs"]}
+  ]
+}

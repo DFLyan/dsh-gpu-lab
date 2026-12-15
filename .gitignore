@@ -1,0 +1,12 @@
+node_modules/
+*.tgz
+*.zip
+*.log
+*.sqlite*
+*.db
+*.pyc
+__pycache__/
+.env*
+config.json
+.npmrc
+.DS_Store

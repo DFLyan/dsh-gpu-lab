@@ -1,0 +1,6 @@
+url: https://github.com/DFLyan/dsh-gpu-lab
+name: DFLyan/dsh-gpu-lab
+category: dev
+description:
+  en: Monitor local and SSH NVIDIA GPUs, view training progress and coordinate advisory GPU reservations across DSH sessions.
+  zh: 在侧栏查看本地及 SSH 主机的 NVIDIA GPU 和训练进度，跨会话共享实验计划与 GPU 协作预留。

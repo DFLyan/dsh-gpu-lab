@@ -1,0 +1,31 @@
+{
+  "name": "dsh-gpu-lab",
+  "version": "0.1.0",
+  "description": "GPU Lab for DeepSeek Harness: monitor NVIDIA GPUs, track training progress and coordinate advisory reservations across sessions.",
+  "author": "DFLyan",
+  "license": "MIT",
+  "repository": {"type":"git", "url":"git+https://github.com/DFLyan/dsh-gpu-lab.git"},
+  "homepage": "https://github.com/DFLyan/dsh-gpu-lab#readme",
+  "bugs": "https://github.com/DFLyan/dsh-gpu-lab/issues",
+  "keywords": ["dsh-plugin", "deepseek-harness", "gpu", "nvidia", "training"],
+  "type": "module",
+  "engines": {"dsh": "^0.3.0-rc.2"},
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["index.js", "client.js", "lab.py", "probe.py", "locale/en.json", "locale/zh.json", "icon.svg", "cordis.patch.yml", "README.zh.md", "config.example.json"],
+  "scripts": {
+    "build": "node --check index.js && node --check client.js",
+    "test": "npm run build && python3 -IB verify.py && node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": {"patch": "./cordis.patch.yml"},
+    "client": {"platform":"web", "immediately":true, "inject":["@deepseek-ai/dsh-client-ui-layout"]}
+  }
+}
