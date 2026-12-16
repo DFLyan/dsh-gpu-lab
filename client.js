@@ -1,6 +1,6 @@
 window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   const R = require('react'), h = R.createElement, id = 'dsh-gpu-lab'
-  const tabs = ['overview','running','queue','chart','alerts']
+  const tabs = ['overview','running','queue','submissions','chart','alerts']
   const messages = {
     training:['训练','Training'],evaluation:['评测','Evaluation'],inference:['推理','Inference'],compute:['计算任务','Compute job'],process:['进程','Process'],
     title:['GPU 实验中心','GPU Lab'], overview:['算力总览','Overview'], running:['运行任务','Running'], queue:['实验队列','Queue'], chart:['甘特排期','Timeline'], alerts:['异常中心','Alerts'],
@@ -31,8 +31,8 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
     return {at,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
       {vm:'node2',host:'demo-02',cards:[card(0,0,0,31),card(1,0,0,33),card(2,0,0,32)],jobs:[]}],tasks:[
-      {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',start:at+3600,minutes:45},
-      {id:'demo-2',name:'Ablation • demo',vm:'node2',gpus:[0],status:'pending',session:'demo',depends:['demo-1'],start:at+6300,minutes:90}]}
+      {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',created:at-900,start:at+3600,minutes:45},
+      {id:'demo-2',name:'Ablation • demo',vm:'node2',gpus:[0],status:'pending',session:'demo',created:at-120,depends:['demo-1'],start:at+6300,minutes:90}]}
   }
   const div=(className,...children)=>h('div',{className},...children), line=(...x)=>div('line',...x)
   const el=type=>(...x)=>h(type,null,...x), small=el('small'), bold=el('b'), title=el('h2'), section=el('section')
@@ -43,13 +43,95 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     return h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:active?2:1.6,strokeLinecap:'round','aria-hidden':true},
       h('rect',{x:5,y:5,width:14,height:14,rx:3}),h('path',{d:'M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 15v-2m3 2V9m3 6v-4'}))
   }
-  return {inject:['slots','layout','locale'],apply(ctx) {
+  return {inject:['slots','layout','locale','sidebarRight','sidebarRightTabs'],apply(ctx) {
     const dictionary = i=>Object.fromEntries(Object.entries(messages).map(([key,pair])=>[key,pair[i]]))
     ctx.locale.register('dshGpuLab',{zh:dictionary(0),en:dictionary(1)})
     const t=ctx.locale.bind('dshGpuLab')
-    function Page() {
+    // Display preferences are local to the browser, never part of the shared GPU queue.
+    const labels = {
+      interval:['自动刷新间隔（秒）','Refresh interval (seconds)'], range:['5–3600 秒，按回车或移开焦点保存','5–3600 seconds. Press Enter or leave the field to save.'], invalid:['请输入 5–3600 之间的整数，未保存','Not saved. Enter a whole number from 5 to 3600.'],
+      settings:['显示设置','Display settings'], position:['显示位置','Open in'], main:['主页面','Main page'], right:['右侧栏','Right sidebar'],
+      modules:['显示内容 · 至少保留一项','Visible sections · keep at least one'], overview:['GPU 工作区状态','GPU workspace'],
+      submissions:['实验提交记录','Experiment submissions'], only:['仅显示','Only'], reset:['恢复默认','Reset'], all:['全选','Select all'],
+      saved:['更改自动保存在本浏览器','Saved automatically in this browser'], temporary:['浏览器存储不可用，仅本次有效','Storage unavailable; session only'],
+      unavailable:['右侧栏需要打开一个会话，当前暂用主页面。','Open a conversation to use the sidebar. Showing the main page instead.'],
+      registered:['按实验登记时间倒序，不代表已启动','Newest registrations first, not necessarily launched'],
+      queued:['已排队','Queued'],pending:['待确认','Pending'],done:['已完成','Completed'],cancelled:['已取消','Cancelled'],empty:['暂无提交记录','No submissions yet']
+    }
+    ctx.locale.register('gpuLabDisplay',{zh:Object.fromEntries(Object.entries(labels).map(([k,p])=>[k,p[0]])),en:Object.fromEntries(Object.entries(labels).map(([k,p])=>[k,p[1]]))})
+    const l=ctx.locale.bind('gpuLabDisplay'), caption=k=>['overview','submissions'].includes(k)?l(k):t(k)
+    const storageKey=id+'.display.v1', kind='dsh-gpu-lab', defaults={position:'main',visible:tabs,active:'overview',auto:true,seconds:15}
+    const validSeconds=n=>Number.isInteger(n)&&n>=5&&n<=3600
+    let prefs=defaults, available=true, fallback=false, demoMemory=null
+    function normalize(value) {
+      const list=tabs.filter(k=>Array.isArray(value?.visible)&&value.visible.includes(k))
+      const visible=list.length?list:tabs
+      return {visible,position:value?.position==='right'?'right':'main',active:visible.includes(value?.active)?value.active:visible[0],auto:value?.auto!==false,seconds:validSeconds(value?.seconds)?value.seconds:defaults.seconds}
+    }
+    try { prefs=normalize(JSON.parse(window.localStorage.getItem(storageKey))) } catch { available=false }
+    const listeners=new Set()
+    function save(change) {
+      prefs=normalize({...prefs,...change})
+      try {window.localStorage.setItem(storageKey,JSON.stringify(prefs));available=true} catch {available=false}
+      for(const notify of listeners) notify(prefs)
+    }
+    const right=ctx.sidebarRight
+    function moveRight() {
+      ctx.layout.selectPanel(null)
+      try {
+        if(!right.mounted.getSnapshot()) throw Error('no session')
+        right.openTab(kind)
+      } catch {
+        fallback=true
+        save({})
+        ctx.layout.selectPanel(id)
+      }
+    }
+    function useDisplay(tab) {
+      const [state,notify]=R.useState(prefs)
+      R.useEffect(()=>{listeners.add(notify);notify(prefs);return ()=>listeners.delete(notify)},[])
+      R.useEffect(()=>{if(!tab && !fallback && prefs.position==='right') moveRight()},[])
+      const {visible,active,auto,seconds}=state
+      const [draft,edit]=R.useState(null)
+      const invalid=draft!==null&&!validSeconds(Number(draft))
+      function commitInterval() {
+        if(draft===null||invalid) return
+        save({seconds:Number(draft)});edit(null)
+      }
+      function choose(position) {
+        fallback=false
+        save({position})
+        if(position==='right'&&!tab) moveRight()
+        if(position==='main'&&tab) {tab.actions.close();ctx.layout.selectPanel(id)}
+      }
+      const control=(text,fn,props)=>h('button',{type:'button',onClick:fn,...props},text)
+      const settings=h('details',{className:'gpu-prefs'},h('summary',null,l('settings')+' · '+visible.length+'/'+tabs.length+' · '+seconds+' s'),
+        h('section',null,line(bold(l('position')),...['main','right'].map(k=>control(l(k),()=>choose(k),{'aria-pressed':k===(tab?'right':'main')}))),
+          line(h('label',null,l('interval'),h('input',{type:'number',min:5,max:3600,step:1,style:{width:'7em',color:'inherit',background:'transparent',border:'1px solid var(--dsw-alias-border-l3)',borderRadius:6,padding:5},value:draft??seconds,'aria-invalid':invalid,onChange:e=>edit(e.target.value),onBlur:commitInterval,onKeyDown:e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}else if(e.key==='Escape')edit(null)}}))),
+          invalid?h('small',{role:'alert'},l('invalid')):small(l('range')),
+          title(l('modules')),...tabs.map(k=>line(h('label',null,h('input',{type:'checkbox',checked:visible.includes(k),disabled:visible.length===1&&visible[0]===k,
+            onChange:e=>save({visible:e.target.checked?[...visible,k]:visible.filter(x=>x!==k)})}), ' ',caption(k)),
+            control(l('only'),()=>save({visible:[k]}),{'aria-label':l('only')+' '+caption(k)}))),
+          line(control(l('all'),()=>save({visible:tabs})),control(l('reset'),()=>{edit(null);save(defaults);choose('main')})),!invalid&&small(l(available?'saved':'temporary'))))
+      return {visible,page:active,go:k=>save({active:k}),auto,seconds,toggle:v=>save({auto:v}),settings}
+    }
+    function submissions(tasks,time) {
+      return [title(l('submissions')+' · '+tasks.length),small(l('registered')),!tasks.length&&div('row',l('empty')),
+        ...[...tasks].sort((a,b)=>(b.created||0)-(a.created||0)).map(x=>h('section',{key:x.id},line(bold(x.name),tag(l(x.status))),
+          line(time(x.created),small(x.vm+' · GPU '+x.gpus.join(', '))),small('ID '+x.id+' · '+(x.session||'—'))))]
+    }
+    function RightPane({useTabInfo}) {
+      const {tab}=useTabInfo()
+      return tab.visible?h(Page,{tab}):null
+    }
+    ctx.effect(()=>ctx.sidebarRightTabs.register({id,kind,title:()=>t('title'),guide:[{id:'lab',order:60,title:()=>t('title'),icon:Icon}]}))
+    ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:id},RightPane))
+    const settingsCSS=`.gpu-prefs{margin-block:12px}.gpu-prefs summary{cursor:pointer;font-weight:600}.gpu-prefs .line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-block:8px}.gpu-prefs label{cursor:pointer;display:flex;align-items:center;gap:6px}.gpu-prefs input{accent-color:var(--dsw-alias-link)}.gpu-prefs button[aria-pressed=true]{border-color:currentColor;color:var(--dsw-alias-link)}.gpu-prefs button:disabled{opacity:.55}`
+    function Page({tab}={}) {
+      const {visible,page,go,auto,seconds,toggle,settings}=useDisplay(tab)
       const [live,setLive]=R.useState(null),[error,setError]=R.useState(''),[busy,setBusy]=R.useState(false)
-      const [page,go]=R.useState('overview'),[tick,refresh]=R.useState(0),[auto,toggle]=R.useState(true),[demo,setDemo]=R.useState(null)
+      const [tick,refresh]=R.useState(0),[demo,updateDemo]=R.useState(demoMemory)
+      const setDemo=value=>{demoMemory=value;updateDemo(value)}
       R.useEffect(()=>{
         if(demo) return
         let timer
@@ -63,11 +145,11 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
             if(!Array.isArray(next?.hosts)) throw Error('GPU Lab')
             if(!ctl.signal.aborted){setLive(next);setError('')}
           } catch(e){if(!ctl.signal.aborted)setError(e.message)}
-          finally {if(!ctl.signal.aborted){setBusy(false);if(auto) timer=setTimeout(load,15000)}}
+          finally {if(!ctl.signal.aborted){setBusy(false);if(auto) timer=setTimeout(load,seconds*1000)}}
         }
         load()
         return ()=>{clearTimeout(timer);ctl.abort()}
-      },[tick,auto,demo])
+      },[tick,auto?seconds:0,demo])
       const data=demo||live, {hosts=[],tasks=[],at}=data||{}
       const cards=hosts.flatMap(m=>m.cards||[]), jobs=hosts.flatMap(m=>(m.jobs||[]).map(j=>({...j,vm:m.vm})))
       const active=tasks.filter(x=>['pending','queued'].includes(x.status))
@@ -94,9 +176,11 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       }
       function overview() {
         const stats={cards:cards.length,used:cards.filter(c=>c.pids?.length).length,running:jobs.length,waiting:active.filter(x=>x.status==='queued').length}
+        if(!visible.includes('running')) delete stats.running
+        if(!visible.includes('queue')) delete stats.waiting
         return [div('stats',...Object.entries(stats).map(([key,n])=>div('tile',small(t(key)),h('strong',null,n)))),
           !cards.length&&div('notice',t('noCards')),...hosts.map(m=>section(line(bold(m.vm),small(m.host),tag('GPU × '+(m.cards?.length??0))),
-          ...(m.warnings||[]).map(w=>div('notice',w)),div('grid',...(m.cards||[]).map(c=>tile(m,c))))),small(t('legend')),...running()]
+          ...(m.warnings||[]).map(w=>div('notice',w)),div('grid',...(m.cards||[]).map(c=>tile(m,c))))),small(t('legend')),...(visible.includes('running')?running():[])]
       }
       function running() {
         return [title(t('running')+' · '+jobs.length),!jobs.length&&small(t(cards.length?'noJobs':'noCards')),...jobs.map(j=>section(
@@ -119,14 +203,15 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         return [div('notice',t('schedule')),section(line(...[0,.25,.5,.75,1].map(n=>small(time(lo+n*(hi-lo))))),
           ...rows.map(x=>div('row',line(bold(x.name+' · '+place(x)),tag(t(x.kind))),x.start>0&&x.end>x.start&&bar(100*(x.end-x.start)/(hi-lo),'axis '+(x.kind==='running'?'':'violet'),100*(x.start-lo)/(hi-lo)),small(time(x.start)+' → '+time(x.end)))),!rows.length&&small(t('empty')))]
       }
-      const views={overview,running,queue,chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
-      return div('gpuLab',h('style',null,css),h('article',null,
+      const views={overview,running,queue,submissions:()=>submissions(tasks,time),chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
+      return div('gpuLab',h('style',null,css+settingsCSS+'@container(max-width:540px){.gpuLab article{padding:12px}.gpuLab h1{font-size:18px}.gpuLab button{padding:4px 7px}}'),h('article',null,
         h('header',{className:'line'},div('',h('h1',null,t('title')),small(t('stamp')+' · '+time(at))),
           div('tools',button(t(demo?'live':'demo'),()=>{setDemo(demo?null:demoSnapshot());if(demo)setLive(null)},{'aria-pressed':!!demo}),
-            !demo&&button(t(auto?'pause':'resume'),()=>toggle(!auto)),!demo&&button(t(busy?'busy':'refresh'),()=>refresh(tick+1),{disabled:busy}),button(t('back'),()=>ctx.layout.selectPanel(null)))),
+            !demo&&button(t(auto?'pause':'resume'),()=>toggle(!auto)),!demo&&button(t(busy?'busy':'refresh'),()=>refresh(tick+1),{disabled:busy}),!tab&&button(t('back'),()=>ctx.layout.selectPanel(null)))),
+        settings,fallback&&div('notice',l('unavailable')),
         demo?div('notice demo',t('mock')):!auto&&div('notice',t('paused')),
         !demo&&details(t('setup'),div('',t('guide')),bold('~/.config/dsh-gpu-lab/config.json'),h('pre',null,example),small(t('hint'))),
-        h('nav',null,...tabs.map(key=>button(t(key)+(key==='alerts'?' · '+alerts.length:''),()=>go(key),{'aria-pressed':page===key}))),
+        visible.length>1?h('nav',null,...visible.map(key=>button(caption(key)+(key==='alerts'?' · '+alerts.length:''),()=>go(key),{'aria-pressed':page===key}))):page==='overview'&&title(caption(page)),
         !demo&&error&&div('notice',t('error')+' · '+error),!data&&busy&&h('progress',{'aria-label':t('busy')}),...(data?views[page]():[])))
     }
     ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:id},Page))

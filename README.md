@@ -15,6 +15,12 @@ dsh plugin --profile web add "link:$PWD"
 
 Follow DSH's reload instructions, then open **GPU Lab** in the left sidebar. Do not enable another plugin registering `gpu_lab` in the same profile. Use **Try demo** for simulated data and **Back to live** to leave it. Live sampling runs while the panel is mounted, with a 15-second delay after each request. Pause refresh when not needed.
 
+## Display settings
+
+Automatic refresh waits 15 seconds after each collection by default. Enter a whole number of seconds from 5 to 3600 and press Enter or leave the field to save. Changing the interval while paused does not resume polling.
+
+Choose the main page or the right sidebar in **Display settings**. The sidebar needs an open conversation; GPU Lab also appears in its new-tab guide. Select one or more sections, or choose **Only** next to a section. **Experiment submissions** lists current plans newest registration first, not job launch events or an edit log. Position, visible sections, active tab and automatic refresh are stored in this browser, not the shared queue. Reset restores all sections on the main page with automatic refresh enabled.
+
 ## Configuration
 
 No file is required: the default is one host named `local` with **no log access**. On the DSH host, save the following as `~/.config/dsh-gpu-lab/config.json` or point `DSH_GPU_LAB_CONFIG` to your own JSON file. Remove the SSH entry unless you have configured it. Refresh to load changes.
