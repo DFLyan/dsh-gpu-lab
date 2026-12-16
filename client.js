@@ -4,8 +4,6 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   const messages = {
     training:['训练','Training'],evaluation:['评测','Evaluation'],inference:['推理','Inference'],compute:['计算任务','Compute job'],process:['进程','Process'],
     title:['GPU 实验中心','GPU Lab'], overview:['算力总览','Overview'], running:['运行任务','Running'], queue:['实验队列','Queue'], chart:['甘特排期','Timeline'], alerts:['异常中心','Alerts'],
-    setup:['首次配置','Setup'], guide:['在运行 DSH 的主机上创建下列配置文件。省略配置时只采集本机；按需增加主机及日志目录。','Create this file on the DSH host. Without configuration only local GPUs are monitored. Add hosts and log directories as needed.'],
-    hint:['每台主机使用唯一 ID。SSH 别名需预先配置免交互登录和已验证的主机密钥；不要在此填写密码。各主机需要 Python 3 和 nvidia-smi。保存后刷新。','Give hosts unique IDs. Set up non-interactive SSH and verify host keys separately. Never put passwords here. Each host needs Python 3 and nvidia-smi. Refresh after saving.'],
     demo:['查看示例','Try demo'], live:['返回实时数据','Back to live'], mock:['模拟示例 · 所有主机、任务和指标均为虚构，不读写真实队列。','DEMO · All hosts, tasks and metrics are simulated. No live queue access.'],
     paused:['自动刷新已暂停','Auto-refresh paused'], resume:['恢复刷新','Resume'], pause:['暂停刷新','Pause'], refresh:['刷新','Refresh'], busy:['采集中…','Collecting…'], back:['返回会话','Back to chat'],
     stamp:['只读采样 · 浏览器时间','Read-only · Browser time'], error:['采集失败，已有数据可能过期','Collection failed. Previous data may be stale'], unknown:['未知','Unknown'], empty:['暂无数据','No data'],
@@ -24,13 +22,13 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   .gpuLab button{cursor:pointer;border:1px solid var(--edge);padding:5px 10px;color:inherit;font:inherit;background:none;border-radius:9px}.gpuLab button:disabled{opacity:.55}.gpuLab button:hover,.gpuLab .tile{background:var(--wash)}.gpuLab nav{border-bottom:1px solid var(--edge);margin:18px 0;gap:16px}.gpuLab nav button{border:none;color:var(--muted);border-bottom:2px solid transparent;border-radius:0;padding:8px 2px}.gpuLab button[aria-pressed=true]{color:var(--blue);border-color:currentColor;font-weight:620}
   .gpuLab section{margin:12px 0;padding:16px;border:1px solid var(--edge);border-radius:16px}.gpuLab .grid,.gpuLab .stats{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(min(134px,100%),1fr));margin-top:12px}.gpuLab .stats{grid-template-columns:repeat(4,minmax(0,1fr))}.gpuLab .tile{padding:11px;border-radius:11px;min-width:0}.gpuLab strong{display:block;font-size:22px;letter-spacing:-.6px}.gpuLab .tag{background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--blue);padding:2px 8px;border-radius:7px;font-size:12px}
   .gpuLab .track{height:6px;border-radius:6px;overflow:hidden;background:var(--wash);margin:7px 0;display:flex}.gpuLab .track i{background:var(--blue);border-radius:6px}.gpuLab .violet i{background:var(--purple)}.gpuLab .row{padding:10px 0;border-bottom:1px solid var(--edge)}.gpuLab .row:last-child{border:0}.gpuLab .notice{border-inline-start:3px solid var(--purple);padding:9px 13px;background:var(--wash);margin:10px 0}.gpuLab .demo{border-color:#cb8621;font-weight:650}.gpuLab .axis{height:16px;background:repeating-linear-gradient(to right,var(--edge) 0 1px,transparent 1px 25%),var(--wash)}.gpuLab progress{width:100%;accent-color:var(--blue)}@container(max-width:600px){.gpuLab .stats{grid-template-columns:repeat(2,1fr)}.gpuLab nav{gap:8px}.gpuLab section{padding:10px}}`
-  const example = JSON.stringify({hosts:[{id:'local',roots:[]},{id:'node2',ssh:'gpu-box',roots:['/data/runs']}]},null,2)
   function demoSnapshot() {
     const at = Math.floor(Date.now()/1000)
     const card = (i,util,used,temp) => ({i,util,used,total:24576,temp,pids:util?[900+i]:[]})
     const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,started_at:at-5400,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
     return {at,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
       {vm:'node2',host:'demo-02',cards:[card(0,0,0,31),card(1,0,0,33),card(2,0,0,32)],jobs:[]}],tasks:[
+      {id:'demo-0',name:'Training • demo',vm:'local',gpus:[0,1],status:'running',session:'demo',created:at-5500,start:at-5400,minutes:150},
       {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',created:at-900,start:at+3600,minutes:45},
       {id:'demo-2',name:'Ablation • demo',vm:'node2',gpus:[0],status:'pending',session:'demo',created:at-120,depends:['demo-1'],start:at+6300,minutes:90}]}
   }
@@ -49,6 +47,27 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     const t=ctx.locale.bind('dshGpuLab')
     // Display preferences are local to the browser, never part of the shared GPU queue.
     const labels = {
+      sshImport:['从 SSH 配置导入','Import from SSH config'],sshList:['刷新别名','Refresh aliases'],sshTest:['测试所选连接','Test selected connections'],
+      sshDuplicate:['主机名重复，请核对别名是否指向同一台机器，避免重复统计。','Repeated hostname. Check whether aliases refer to the same machine before saving.'],sshReview:['查看新增节点','Review new nodes'],
+      sshGuide:['仅列出 DSH 主机上的 SSH 别名。勾选信任的节点后点击测试，每次最多 8 台。仅将测试成功的所选节点加入草稿，不会自动保存。','Listing aliases on the DSH host does not connect. Select up to 8 trusted nodes and test them. Only selected, successful nodes can be added to the draft. Nothing is saved automatically.'],
+      sshReadError:['无法读取 SSH 别名，请检查配置或重载插件。','Cannot list SSH aliases. Check the configuration or reload the plugin.'],sshEmpty:['未发现可导入的 SSH 别名。','No SSH aliases found.'],
+      sshAdded:['已加入草稿，请核对名称并保存','Added to draft. Review the names and save'],sshExisting:['已配置或在草稿中','Configured or in draft'],sshPending:['未测试','Not tested'],
+      sshTesting:['正在测试…','Testing…'],sshProblem:['测试失败，请检查 SSH 登录、主机密钥及 GPU 环境。','Test failed. Check SSH access, host keys and the GPU environment.'],
+      sshAdd:['将通过测试的所选节点加入草稿','Add selected successful nodes to draft'],sshSpace:['剩余节点名额','Available slots'],sshLimit:['请减少勾选数量或先移除节点。','Select fewer aliases or remove nodes first.'],
+      sshChanged:['别名不可用，请刷新列表后重新勾选。','Refresh aliases and select valid entries again.'],sshConfigLimit:['SSH 配置超过读取限制。','SSH configuration exceeds the read limit.'],sshBusy:['另一批连接正在测试，请稍后再试。','Another batch is being tested. Try again later.'],
+      sshMissing:['SSH 客户端不可用','SSH client unavailable'],sshTimeout:['连接超时','Timed out'],sshLogin:['SSH 连接失败，请检查登录权限和主机密钥','SSH failed. Check access and host keys.'],sshGPU:['无法读取 GPU 信息','GPU information unavailable'],sshNone:['未检测到 GPU','No GPUs detected'],sshBadResponse:['节点返回数据无效','Invalid node response'],
+      running:['运行中','Running'],
+      nodePending:['待采集','Awaiting sample'],nodeOffline:['未采集到 GPU','No GPU sample'],nodeRow:['节点','Node'],
+      nodes:['服务器节点','Server nodes'],nodeId:['节点 ID','Node ID'],nodeName:['显示名称','Display name'],nodeSSH:['SSH 别名','SSH alias'],
+      nodeRoots:['允许读取的日志目录 · 每行一个绝对路径，留空不读日志','Allowed log directories · one absolute path per line, blank disables logs'],
+      nodeInfo:['所有会话共用。节点 ID 保存后固定；改名请编辑显示名称。仅填写已验证的 SSH 别名，不要输入密码或私钥。','Shared by all sessions. IDs are fixed after saving. Edit the display name to rename a node. Use trusted SSH aliases only, never passwords or keys.'],
+      localNode:['本机','Local'],remoteNode:['远程','Remote'],addRemote:['＋ 添加 SSH 节点','+ Add SSH node'],addLocal:['＋ 添加本机','+ Add local node'],
+      removeNode:['移除','Remove'],nodeSave:['保存并刷新','Save and refresh'],nodeReload:['重新加载','Reload'],discardNodes:['放弃未保存的节点更改？','Discard unsaved node edits?'],
+      savedNodes:['配置已保存，连接状态以最新采集为准。','Saved. Check the next sample for connection status.'],dirtyNodes:['有未保存的更改','Unsaved changes'],
+      nodeBusy:['处理中…','Working…'],nodeFailure:['节点配置接口不可用，请检查插件是否已重载','Node configuration unavailable. Check that the plugin has reloaded.'],
+      invalidNode:['检查节点 ID 和 SSH 别名：必须唯一，使用英文字母或数字开头，仅允许字母、数字、点、下划线和短横线。','Check IDs and SSH aliases: each must be unique, start with a letter or digit and contain only letters, numbers, dots, underscores or hyphens.'],
+      invalidRoot:['请填写绝对目录，不允许根目录或上级路径。','Use absolute directory paths without root or parent traversal.'],
+      removed:['保存后将移除','Removed on save'],newNode:['新节点','New node'],
       started:['本次启动','Run started'], finish:['预计结束','Est. finish'], elapsed:['已运行','Elapsed'], left:['预计剩余','Remaining'], duration:['预计总耗时','Est. total'],
       hours:['小时','h'], mins:['分','m'], secs:['秒','s'], timingUnknown:['未知','Unknown'],
       interval:['自动刷新间隔（秒）','Refresh interval (seconds)'], range:['5–3600 秒，按回车或移开焦点保存','5–3600 seconds. Press Enter or leave the field to save.'], invalid:['请输入 5–3600 之间的整数，未保存','Not saved. Enter a whole number from 5 to 3600.'],
@@ -130,10 +149,138 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         line(small(l('started')+' '+(start?time(start):unknown)),small(l('finish')+' '+(end?time(end):unknown))),
         line(h('span',null,l('elapsed')+' '+(start?duration(at-start):unknown)),h('span',null,l('left')+' '+(end?duration(end-at):unknown)),bold(l('duration')+' '+(start&&end?duration(end-start):unknown))))
     }
-    function submissions(tasks,time) {
+    const nodeUrl='/api/dsh-gpu-lab/nodes', maxNodes=32, maxId=64, maxName=80
+    const pinnedNode=()=>false
+    function SSHImport({base,rows,change,working,review}) {
+      const [aliases,list]=R.useState(null),[selected,select]=R.useState([]),[results,report]=R.useState(new Map())
+      const [busy,setBusy]=R.useState(''),[error,fail]=R.useState('')
+      const added=rows.filter(row=>row.importedHost).length
+      const occupied=new Set([...base.hosts,...rows].map(x=>x.ssh?.trim().toLowerCase()).filter(Boolean))
+      const exists=a=>occupied.has(a.toLowerCase())
+      const chosen=selected.filter(a=>!exists(a)),passed=chosen.filter(a=>results.get(a)?.ok===true)
+      const hostnames=[...rows.map(r=>r.importedHost).filter(Boolean),...passed.map(a=>results.get(a).host)].map(s=>s.toLowerCase())
+      const capacity=maxNodes-rows.length,disabled=working||!!busy
+      const errors=new Map(Object.entries({invalid_request:'sshChanged',invalid_aliases:'sshChanged',alias_not_found:'sshChanged',config_limit:'sshConfigLimit',config_unavailable:'sshReadError',busy:'sshBusy',ssh_unavailable:'sshMissing',timeout:'sshTimeout',ssh_failed:'sshLogin',gpu_unavailable:'sshGPU',invalid_response:'sshBadResponse',no_gpu:'sshNone'}))
+      async function load(test=false) {
+        if(disabled||(test&&(!chosen.length||chosen.length>8)))return
+        setBusy(test?'test':'list');fail('')
+        const next=test?new Map(results):new Map()
+        for(const a of chosen)next.delete(a)
+        report(next)
+        if(!test){list(null);select([])}
+        try {
+          const init={cache:'no-store'}
+          if(test)Object.assign(init,{method:'POST',headers:{'content-type':'application/json','x-gpu-lab':'nodes'},body:JSON.stringify({aliases:chosen})})
+          const res=await fetch(nodeUrl+'/ssh',init)
+          const data=await res.json()
+          if(!res.ok||data?.error){fail(l(errors.get(data?.error)||(test?'sshProblem':'sshReadError')));return}
+          if(test) {
+            if(!Array.isArray(data.results))throw Error()
+            const updated=new Map(next)
+            for(const a of chosen) {
+              const r=data.results.find(x=>x?.alias===a)
+              const ok=r?.ok===true&&typeof r.host==='string'&&Array.isArray(r.gpus)&&r.gpus.length>0&&r.gpus.every(g=>typeof g?.name==='string'&&Number.isSafeInteger(g.count)&&g.count>0)
+              updated.set(a,ok?{ok,host:r.host,gpus:r.gpus}:{ok:false,message:errors.get(r?.error)||'sshProblem'})
+            }
+            report(updated)
+          } else {
+            if(!Array.isArray(data.aliases))throw Error()
+            const seen=new Set()
+            list(data.aliases.filter(a=>{
+              if(typeof a!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(a)||seen.has(a.toLowerCase()))return false
+              seen.add(a.toLowerCase());return true
+            }))
+          }
+        }catch{fail(l(test?'sshProblem':'sshReadError'))}finally{setBusy('')}
+      }
+      function append() {
+        if(disabled||!passed.length||passed.length>capacity)return
+        const ids=new Set([...base.hosts,...rows].map(x=>x.id.trim().toLowerCase()))
+        const drafts=passed.map(ssh=>{
+          let id=ssh.slice(0,maxId)
+          for(let i=2;ids.has(id.toLowerCase());i++) {
+            const suffix='-'+i
+            id=ssh.slice(0,maxId-suffix.length)+suffix
+          }
+          ids.add(id.toLowerCase())
+          return {id,name:ssh.slice(0,maxName),ssh,paths:'',importedHost:results.get(ssh).host}
+        })
+        change([...rows,...drafts]);select(chosen.filter(a=>!passed.includes(a)));fail('')
+      }
+      return h('details',{className:'gpu-ssh',onToggle:e=>{if(e.currentTarget.open&&aliases===null)load()}},
+        h('summary',null,l('sshImport')),small(l('sshGuide')),
+        h('style',null,`.gpu-nodes .gpu-ssh{margin-block:12px}.gpu-nodes .gpu-ssh label{display:flex;align-items:center;gap:8px;cursor:pointer}.gpu-nodes .gpu-ssh input[type=checkbox]{width:auto;flex:none;accent-color:var(--dsw-alias-link)}.gpu-ssh .aliases{max-height:320px;overflow:auto;overflow-wrap:anywhere}`),
+        line(small(l('sshSpace')+' · '+capacity),h('button',{type:'button',disabled,onClick:()=>load()},l('sshList'))),
+        busy==='list'&&small(l('nodeBusy')),aliases?.length===0&&small(l('sshEmpty')),
+        div('aliases',...(aliases||[]).map(a=>{
+          const taken=exists(a),checked=chosen.includes(a),result=results.get(a)
+          return h('div',{key:a,className:'row'},line(h('label',null,h('input',{type:'checkbox',checked,disabled:disabled||taken||(!checked&&chosen.length>=8),onChange:e=>{select(e.target.checked?[...chosen,a]:chosen.filter(x=>x!==a));fail('')}}),bold(a)),
+            taken?tag(l('sshExisting')):busy==='test'&&checked?small(l('sshTesting')):!result?small(l('sshPending')):result.ok?tag(result.gpus.reduce((sum,g)=>sum+g.count,0)+' GPU'):small(l(result.message))),
+            result?.ok&&small([result.host,...result.gpus.map(g=>g.name+' × '+g.count)].join(' · ')))
+        })),
+        !!aliases?.length&&div('actions',h('button',{type:'button',disabled:disabled||!chosen.length,onClick:()=>load(true)},l('sshTest')+' · '+chosen.length+'/8'),
+          h('button',{type:'button',disabled:disabled||!passed.length||passed.length>capacity,onClick:append},l('sshAdd')+' · '+passed.length)),
+        passed.length>capacity&&small(l('sshLimit')),error&&h('div',{className:'notice',role:'alert'},error),
+        new Set(hostnames).size<hostnames.length&&div('notice',l('sshDuplicate')),
+        added>0&&h('div',{className:'notice',role:'status'},line(l('sshAdded')+' · '+added,h('button',{type:'button',onClick:review},l('sshReview')))))
+    }
+    let nodeDraft=null
+    function NodeSettings({onSaved,hosts}) {
+      const firstImported=R.useRef(null)
+      const [base,setBase]=R.useState(nodeDraft?.base||null),[rows,setRows]=R.useState(nodeDraft?.rows||[]),[working,wait]=R.useState(false)
+      const [notice,tell]=R.useState(''),[failure,fail]=R.useState(''),[dirty,mark]=R.useState(!!nodeDraft)
+      const removed=base?.hosts.filter(x=>!rows.some(row=>row.original===x.id))||[]
+      const change=next=>{nodeDraft={base,rows:next};setRows(next);mark(true);tell('');fail('')}
+      const add=remote=>change([...rows,{id:'',name:'',paths:'',...(remote?{ssh:''}:{})}])
+      const control=(key,fn,disabled=false)=>h('button',{type:'button',disabled:working||disabled,className:key==='nodeSave'?'primary':'',onClick:fn},l(key))
+      async function request(save=false) {
+        if(working||(!save&&dirty&&!window.confirm(l('discardNodes'))))return
+        wait(true);fail('');tell('')
+        try {
+          const init={cache:'no-store'}
+          if(save) {
+            const seen=new Set(),targets=new Set(),valid=s=>/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(s)
+            const hosts=rows.map((row,i)=>{
+              const prefix=l('nodeRow')+' '+(i+1)+' · '
+              const id=row.id.trim(),name=row.name.trim(),ssh=row.ssh?.trim()
+              if((!pinnedNode(id)&&!valid(id))||seen.has(id)||targets.has(ssh?.toLowerCase())||(ssh!==undefined&&!valid(ssh))) throw Error(prefix+l('invalidNode'))
+              seen.add(id);targets.add(ssh?.toLowerCase())
+              const roots=row.paths.split('\n').map(s=>s.trim()).filter(Boolean)
+              if(roots.some(p=>!p.startsWith('/')||p.startsWith('//')||p.split('/').includes('..')||!p.split('/').some(s=>s&&s!=='.'))) throw Error(prefix+l('invalidRoot'))
+              return {id,name,...(ssh?{ssh}:{}),roots}
+            })
+            Object.assign(init,{method:'POST',headers:{'content-type':'application/json','x-gpu-lab':'nodes'},body:JSON.stringify({hosts,revision:base.revision})})
+          }
+          const res=await fetch(nodeUrl,init),config=await res.json().catch(()=>null)
+          if(!res.ok||!Array.isArray(config?.hosts)||typeof config.revision!=='string')throw Error(config?.error||l('nodeFailure'))
+          if(!nodeDraft||nodeDraft.rows===rows)nodeDraft=null
+          setBase(config);setRows(config.hosts.map(x=>({...x,original:x.id,paths:x.roots.join('\n')})));mark(false)
+          if(save){tell(l('savedNodes'));onSaved()}
+        }catch(e){fail(e.message)}finally{wait(false)}
+      }
+      return h('details',{className:'gpu-nodes',onToggle:e=>{if(e.target.open&&!base&&!working)request()}},
+        h('summary',null,l('nodes')+' · '+(base?rows.length:hosts.length)+(dirty?' *':'')),
+        h('style',null,`.gpu-nodes{margin-block:12px}.gpu-nodes summary{font-weight:600}.gpu-nodes .fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));margin-top:8px}.gpu-nodes label{display:grid;gap:4px;min-width:0}.gpu-nodes :is(input,textarea){font:inherit;color:inherit;border:1px solid var(--dsw-alias-border-l3);background:var(--wash);border-radius:7px;padding:6px 9px;width:100%;min-width:0}.gpu-nodes textarea{resize:vertical}.gpu-nodes .paths{grid-column:1/-1}.gpu-nodes input:read-only{color:var(--muted)}.gpu-nodes .actions{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}.gpu-nodes button.primary:not(:disabled){color:var(--dsw-alias-link)}`),
+        small(l('nodeInfo')),
+        base&&h(SSHImport,{key:base.revision,base,rows,change,working,review:()=>firstImported.current?.scrollIntoView({block:'nearest'})}),
+        ...rows.map((row,i)=>{
+          const field=(k,key,options={})=>h('label',{className:k},l(key),h(k==='paths'?'textarea':'input',{value:row[k]??'',disabled:working,autoComplete:'off',spellCheck:false,...options,onChange:e=>change(rows.map((r,n)=>n===i?{...r,[k]:e.target.value}:r))}))
+          const live=hosts.find(m=>m.vm===row.original),old=base.hosts.find(n=>n.id===row.original)
+          const status=!live||row.ssh!==old?.ssh?l('nodePending'):live.cards.length?live.cards.length+' GPU':l('nodeOffline')
+          return h('section',{key:row.original||'draft:'+i,ref:i===rows.findIndex(r=>r.importedHost)?firstImported:null},line(bold((i+1)+'. '+(row.name||row.id||l('newNode'))+' · '+l(row.ssh===undefined?'localNode':'remoteNode')),
+            tag(status),!pinnedNode(row.original)&&control('removeNode',()=>change(rows.filter((_,n)=>n!==i)),rows.length===1)),
+            div('fields',field('id','nodeId',{readOnly:!!row.original,maxLength:maxId,placeholder:'gpu-01'}),field('name','nodeName',{maxLength:maxName,placeholder:row.id}),
+              row.ssh!==undefined&&field('ssh','nodeSSH',{maxLength:64,placeholder:'gpu-box'}),field('paths','nodeRoots',{rows:2})))
+        }),
+        removed.length>0&&div('notice',l('removed')+' · '+removed.map(x=>x.id).join(', ')),
+        base&&div('actions',control('addRemote',()=>add(true),rows.length>=maxNodes),!rows.some(x=>x.ssh===undefined)&&control('addLocal',()=>add(false),rows.length>=maxNodes)),
+        failure&&h('div',{className:'notice',role:'alert'},failure),
+        line(h('small',{role:'status'},working?l('nodeBusy'):dirty?l('dirtyNodes'):notice),div('actions',control('nodeReload',()=>request()),base&&control('nodeSave',()=>request(true),!dirty))))
+    }
+    function submissions(tasks,time,nodeLabel) {
       return [title(l('submissions')+' · '+tasks.length),small(l('registered')),!tasks.length&&div('row',l('empty')),
         ...[...tasks].sort((a,b)=>(b.created||0)-(a.created||0)).map(x=>h('section',{key:x.id},line(bold(x.name),tag(l(x.status))),
-          line(time(x.created),small(x.vm+' · GPU '+x.gpus.join(', '))),small('ID '+x.id+' · '+(x.session||'—'))))]
+          line(time(x.created),small(nodeLabel(x.vm)+' · GPU '+x.gpus.join(', '))),small('ID '+x.id+' · '+(x.session||'—'))))]
     }
     function RightPane({useTabInfo}) {
       const {tab}=useTabInfo()
@@ -166,13 +313,14 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         return ()=>{clearTimeout(timer);ctl.abort()}
       },[tick,auto?seconds:0,demo])
       const data=demo||live, {hosts=[],tasks=[],at}=data||{}
+      const names=new Map(hosts.map(m=>[m.vm,m.name])),nodeLabel=vm=>names.get(vm)&&names.get(vm)!==vm?`${names.get(vm)} (${vm})`:vm
       const cards=hosts.flatMap(m=>m.cards||[]), jobs=hosts.flatMap(m=>(m.jobs||[]).map(j=>({...j,vm:m.vm})))
       const active=tasks.filter(x=>['pending','queued'].includes(x.status))
-      const held=(m,c)=>active.some(x=>x.vm===m.vm&&x.gpus.includes(c.i)&&x.until>at)
-      const alerts=hosts.flatMap(m=>(m.warnings||[]).map(w=>m.vm+' · '+w))
+      const held=(m,c)=>tasks.some(x=>x.vm===m.vm&&x.gpus.includes(c.i)&&x.until>at)
+      const alerts=hosts.flatMap(m=>(m.warnings||[]).map(w=>nodeLabel(m.vm)+' · '+w))
       const unknown=t('unknown'), time=x=>x?new Date(x*1000).toLocaleString(undefined,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):unknown
       const percent=c=>c.total>0&&c.used!=null?100*c.used/c.total:null
-      const place=x=>x.vm+' · GPU '+x.gpus.join(', ')
+      const place=x=>nodeLabel(x.vm)+' · GPU '+x.gpus.join(', ')
       function jobTitle(j) {
         if(j.summary) return j.summary
         const kind=/eval|valid|benchmark/i.test(j.name)?'evaluation':/infer|predict|generate/i.test(j.name)?'inference':/train|fit/i.test(j.name)?'training':'compute'
@@ -180,7 +328,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       }
       if(data&&!cards.length) alerts.push(t('noCards'))
       for(const m of hosts) for(const c of m.cards||[]) {
-        const key=m.vm+' · GPU '+c.i+' · '
+        const key=nodeLabel(m.vm)+' · GPU '+c.i+' · '
         if(c.temp>=85||percent(c)>=98) alerts.push(key+`${c.temp??'—'}°C · VRAM ${percent(c)?.toFixed(1)??'—'}%`)
         if(c.pids?.length&&held(m,c)) alerts.push(key+t('conflict'))
       }
@@ -194,7 +342,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         if(!visible.includes('running')) delete stats.running
         if(!visible.includes('queue')) delete stats.waiting
         return [div('stats',...Object.entries(stats).map(([key,n])=>div('tile',small(t(key)),h('strong',null,n)))),
-          !cards.length&&div('notice',t('noCards')),...hosts.map(m=>section(line(bold(m.vm),small(m.host),tag('GPU × '+(m.cards?.length??0))),
+          !cards.length&&div('notice',t('noCards')),...hosts.map(m=>section(line(bold(nodeLabel(m.vm)),m.host!==m.vm&&small(m.host),tag('GPU × '+(m.cards?.length??0))),
           ...(m.warnings||[]).map(w=>div('notice',w)),div('grid',...(m.cards||[]).map(c=>tile(m,c))))),small(t('legend')),...(visible.includes('running')?running():[])]
       }
       function running() {
@@ -218,14 +366,14 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         return [div('notice',t('schedule')),section(line(...[0,.25,.5,.75,1].map(n=>small(time(lo+n*(hi-lo))))),
           ...rows.map(x=>div('row',line(bold(x.name+' · '+place(x)),tag(t(x.kind))),x.start>0&&x.end>x.start&&bar(100*(x.end-x.start)/(hi-lo),'axis '+(x.kind==='running'?'':'violet'),100*(x.start-lo)/(hi-lo)),small(time(x.start)+' → '+time(x.end)))),!rows.length&&small(t('empty')))]
       }
-      const views={overview,running,queue,submissions:()=>submissions(tasks,time),chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
+      const views={overview,running,queue,submissions:()=>submissions(tasks,time,nodeLabel),chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
       return div('gpuLab',h('style',null,css+settingsCSS+'@container(max-width:540px){.gpuLab article{padding:12px}.gpuLab h1{font-size:18px}.gpuLab button{padding:4px 7px}}'),h('article',null,
         h('header',{className:'line'},div('',h('h1',null,t('title')),small(t('stamp')+' · '+time(at))),
           div('tools',button(t(demo?'live':'demo'),()=>{setDemo(demo?null:demoSnapshot());if(demo)setLive(null)},{'aria-pressed':!!demo}),
             !demo&&button(t(auto?'pause':'resume'),()=>toggle(!auto)),!demo&&button(t(busy?'busy':'refresh'),()=>refresh(tick+1),{disabled:busy}),!tab&&button(t('back'),()=>ctx.layout.selectPanel(null)))),
         settings,fallback&&div('notice',l('unavailable')),
         demo?div('notice demo',t('mock')):!auto&&div('notice',t('paused')),
-        !demo&&details(t('setup'),div('',t('guide')),bold('~/.config/dsh-gpu-lab/config.json'),h('pre',null,example),small(t('hint'))),
+        !demo&&h(NodeSettings,{hosts,onSaved:()=>refresh(n=>n+1)}),
         visible.length>1?h('nav',null,...visible.map(key=>button(caption(key)+(key==='alerts'?' · '+alerts.length:''),()=>go(key),{'aria-pressed':page===key}))):page==='overview'&&title(caption(page)),
         !demo&&error&&div('notice',t('error')+' · '+error),!data&&busy&&h('progress',{'aria-label':t('busy')}),...(data?views[page]():[])))
     }

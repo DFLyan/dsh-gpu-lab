@@ -35,6 +35,57 @@ def verify(home):
     def call(action, session='s', **args):
         return run(dict(action=action, **args), session)
 
+    def rejected(fn, *args, **kwargs):
+        try:
+            fn(*args, **kwargs)
+        except lab['Invalid']:
+            return
+        raise AssertionError('invalid node edit accepted')
+
+    def get():
+        return call('nodes_get', 'view')
+
+    def save(revision, items):
+        return call('nodes_save', 'view', revision=revision, hosts=items)
+
+    rejected(call, 'nodes_get')
+    rejected(call, 'nodes_save', revision=get()['revision'], hosts=nodes)
+    assert get()['hosts'][1] == dict(id='node2', name='', ssh='gpu-box', roots=[])
+    original = path.read_bytes()
+    rev = get()['revision']
+    for bad in [[], nodes + [{'id': 'extra'}], nodes + [{'id': 'extra', 'ssh': 'GPU-BOX'}],
+                [dict(id='bad', name='a\nb')], [dict(id='bad', key='secret')],
+                [dict(id=f'n{i}', ssh=f'n{i}') for i in range(33)]]:
+        rejected(save, rev, bad)
+    assert path.read_bytes() == original
+    assert call('query') == []
+    for raw in [b'{', b'{"hosts":[],"hosts":[{"id":"local"}]}',
+                json.dumps({'hosts': nodes, 'extra': 'keep'}).encode()]:
+        path.write_bytes(raw)
+        rejected(get)
+        rejected(save, rev, nodes)
+        assert path.read_bytes() == raw
+    path.write_bytes(original)
+
+    def race(label):
+        try:
+            return save(rev, [dict(nodes[0], name=label), *nodes[1:]])
+        except lab['Invalid']:
+            return None
+
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        winners = [row for row in pool.map(race, ['本机', 'Local']) if row]
+    assert winners == [get()] and path.stat().st_mode & 0o777 == 0o600
+    rejected(save, rev, nodes)
+    rev = get()['revision']
+    stale = config()
+    updated = save(rev, [dict(nodes[0], name='工作站'), *nodes[1:]])
+    rejected(lab['store'], dict(action='register', vm='local', gpus=[0], name='stale'), 's', {}, stale)
+    rev = updated['revision']
+    pending = call('register', name='new', vm='node3', gpus=[1])
+    rejected(save, rev, nodes[:-1])
+    call('cancel', id=pending['id'])
+
     def simulate(args, input, **kwargs):
         compile(input, '<probe>', 'exec')
         if args[0] == 'ssh':
@@ -42,13 +93,19 @@ def verify(home):
         return json.dumps(data).encode()
 
     with patch('subprocess.check_output', side_effect=simulate):
-        assert [m['vm'] for m in call('snapshot')['hosts']] == list(config())
+        snap = call('snapshot')['hosts']
+        assert [m['vm'] for m in snap] == [m['host'] for m in snap] == list(config())
+        assert [m['name'] for m in snap] == ['工作站', '', '']
         a = call('register', name='a', vm='node2', gpus=[0, 10], status='queued')['id']
+        rejected(save, rev, [nodes[0], nodes[2]])
+        rejected(save, rev, [nodes[0], dict(nodes[1], ssh='other'), nodes[2]])
         b = call('register', name='b', vm='node2', gpus=[10, 11], status='queued', depends=[a])['id']
         assert not call('check', id=b)['clear']
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             results = list(pool.map(lambda s: call('reserve', s, id=a, ttl=1), 'ABCD'))
         assert sum(bool(r.get('until')) for r in results) == 1
+        rejected(save, rev, [nodes[0]])
+        rev = save(rev, [nodes[0], dict(nodes[1], name='remote'), nodes[2]])['revision']
         with patch('time.time', return_value=time.time() + 65):
             assert not call('query', id=a)[0]['until']
             call('complete', id=a)
@@ -62,6 +119,9 @@ def verify(home):
         assert not call('reserve', id=b)['reserved']
         data['warnings'] = []
         assert call('reserve', id=b)['until'] and not call('cancel', id=b)['until']
+        history = call('query')
+        assert save(rev, [nodes[0]]) == get()
+        assert call('query') == history and len(history) == 3
 
     proc = home / 'proc'
     probe = runpy.run_path(str(HERE / 'probe.py'))['probe']
@@ -108,6 +168,15 @@ def verify(home):
         sample = {'local': dict(vm='local', jobs=[job])}
         lab['attach_titles'](sample, [plan])
         assert 'summary' not in job  # same GPU set alone is not evidence
+        label.write_text(json.dumps({'summary':'Custom title','plan_id':plan['id']}))
+        linked = probe()['jobs'][0]
+        follow = dict(plan, id='bbbbbbbbbbbb')
+        live = {'local':dict(vm='local', jobs=[linked])}
+        shown = lab['attach_titles'](live, [plan, follow])
+        assert [t['status'] for t in shown] == ['running','queued'] and plan['status']=='queued'
+        assert linked['summary']=='Custom title' and linked['plan_id']==plan['id']
+        assert lab['attach_titles']({}, [plan])[0]['status']=='queued'
+        label.write_text('invalid')
         for vm, expected in [('other',None), ('local','Vision baseline')]:
             probe.__globals__['describe_run'](job, None, roots / ('gpu-lab-' + plan['id']))
             lab['attach_titles'](sample, [dict(plan,vm=vm)])
@@ -126,4 +195,4 @@ def verify(home):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, DSH_GPU_LAB_CONFIG=''):
         verify(Path(tmp))
-    print('Offline checks passed: config, probes, privacy, ETA, locks, queue, contention and expiry')
+    print('Offline checks passed: config, atomic node edits, probes, privacy, ETA, locks, queue, contention and expiry')

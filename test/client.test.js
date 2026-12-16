@@ -52,6 +52,11 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
     btn.props.onClick()
     const view = render()
     assert.ok(JSON.stringify(view).includes(dict.mock))
+    if(key==='queue'||key==='chart') {
+      assert.ok(!JSON.stringify(view).includes('Training • demo'))
+      assert.ok(JSON.stringify(view).includes('Validation • demo'))
+    }
+    if(key==='submissions')assert.ok(JSON.stringify(view).includes('Training • demo'))
     if(key==='running') {
       assert.ok(JSON.stringify(view).includes(dict.started))
       assert.ok(JSON.stringify(view).includes(`${dict.duration} 2${dict.hours} 30${dict.mins}`))

@@ -1,11 +1,14 @@
 """Single JSON request/response worker. Never launches or signals GPU jobs."""
 import concurrent.futures
+import fcntl
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -24,31 +27,92 @@ def require(ok, message):
         raise Invalid(message)
 
 
-def config():
+def config_path():
     custom = os.environ.get('DSH_GPU_LAB_CONFIG')
-    path = Path(custom).expanduser() if custom else Path.home() / '.config/dsh-gpu-lab/config.json'
-    if not custom and not path.exists():
-        return {'local': {'id': 'local', 'roots': []}}
-    try:
-        items = json.loads(path.read_text(encoding='utf-8'))['hosts']
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Invalid('无法读取 GPU Lab 配置，请检查 JSON 和 hosts') from None
-    require(isinstance(items, list) and items, 'hosts 必须为非空数组')
+    return Path(custom).expanduser() if custom else Path.home() / '.config/dsh-gpu-lab/config.json'
+
+
+def validate_hosts(items):
+    require(isinstance(items, list) and 1 <= len(items) <= 32, '请配置 1–32 个节点')
     hosts, targets = {}, set()
     for item in items:
-        require(isinstance(item, dict) and set(item) <= {'id', 'ssh', 'roots'}, '主机配置格式无效')
+        require(isinstance(item, dict) and set(item) <= {'id', 'name', 'ssh', 'roots'}, '主机配置格式无效')
         vm, target, roots = item.get('id'), item.get('ssh'), item.get('roots', [])
+        name = item.get('name', '')
+        require(isinstance(name, str) and len(name) <= 80 and name.isprintable(), '节点名称无效')
         require(isinstance(vm, str) and SAFE_ID.fullmatch(vm) and vm not in hosts, '主机 ID 无效或重复')
         if 'ssh' in item:
             require(isinstance(target, str) and SAFE_ID.fullmatch(target), 'SSH 别名无效')
-        require(target not in targets, '同一主机不可配置多次')
-        targets.add(target)
+        identity = target.lower() if target else None
+        require(identity not in targets, '同一主机不可配置多次')
+        targets.add(identity)
         require(isinstance(roots, list) and all(
-            isinstance(p, str) and p.startswith('/') and not p.startswith('//') and '\x00' not in p
+            isinstance(p, str) and p.startswith('/') and not p.startswith('//') and p.isprintable()
             and '..' not in Path(p).parts and Path(p) != Path('/') for p in roots
         ), 'roots 必须是绝对目录数组，不能包含根目录')
-        hosts[vm] = dict(item, roots=roots)
+        hosts[vm] = dict(item, roots=roots, name=name.strip())
     return hosts
+
+
+def unique_keys(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), '配置含重复键，请手动检查')
+    return obj
+
+
+def read_nodes(path, editing=False):
+    if editing:
+        require(not path.is_symlink() and not path.parent.is_symlink(), '不允许编辑链接配置')
+    try:
+        raw = path.read_bytes()
+        obj = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
+        revision = hashlib.sha256(raw).hexdigest()
+    except FileNotFoundError:
+        require(editing or not os.environ.get('DSH_GPU_LAB_CONFIG'), '找不到 GPU Lab 配置')
+        obj, revision = {'hosts': [{'id': 'local'}]}, 'missing'
+    except (OSError, ValueError):
+        raise Invalid('无法读取 GPU Lab 配置，请检查 JSON 和 hosts') from None
+    require(isinstance(obj, dict) and 'hosts' in obj, '缺少 hosts 配置')
+    if editing:
+        require(set(obj) == {'hosts'}, '配置含未知字段，请手动维护')
+    return revision, validate_hosts(obj['hosts'])
+
+
+def config():
+    return read_nodes(config_path())[1]
+
+
+def save_nodes(args, tasks):
+    # store() holds the queue write transaction. Lock the stable directory inode
+    # as well: different profiles can share a config file but not the same DB.
+    hosts = validate_hosts(args.get('hosts'))
+    path = config_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        revision, old = read_nodes(path, editing=True)
+        require(args.get('revision') == revision, '节点配置已变更，请刷新后重试')
+        for task in tasks.values():
+            if task['status'] in ('pending', 'queued') or task['until']:
+                vm = task['vm']
+                require(vm in old and vm in hosts and old[vm].get('ssh') == hosts[vm].get('ssh'),
+                        '节点有待确认、排队或预留计划，不能删除、改 ID 或更换 SSH 目标')
+        items = list(hosts.values())
+        raw = (json.dumps({'hosts': items}, ensure_ascii=False, indent=2) + '\n').encode()
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            try:
+                tmp.write(raw)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                require(read_nodes(path, editing=True)[0] == revision, '节点配置已变更，请刷新后重试')
+                os.replace(tmp.name, path)
+                os.fsync(directory)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+        return dict(revision=hashlib.sha256(raw).hexdigest(), hosts=items)
+    finally:
+        os.close(directory)
 
 
 def machine(item):
@@ -138,14 +202,22 @@ def store(args, session, hosts, configured=None):
     require(not DB.parent.is_symlink() and not DB.is_symlink(), '数据库路径不安全')
     db = sqlite3.connect(str(DB), timeout=6)
     try:
-        db.execute('BEGIN' if readonly else 'BEGIN IMMEDIATE')
         if not readonly:
+            # An invalid first edit must not leave an empty DB with no schema.
             db.execute('CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+        db.execute('BEGIN' if readonly else 'BEGIN IMMEDIATE')
         tasks = {k: json.loads(v) for k, v in db.execute('SELECT id,body FROM tasks ORDER BY rowid DESC')}
         now = int(time.time())
         for task in tasks.values():
             if task['until'] <= now:
                 task['until'] = 0
+        if action == 'nodes_save':
+            require(session == 'view', '仅允许通过界面维护节点')
+            result = save_nodes(args, tasks)
+            db.commit()
+            return result
+        if action in ('register', 'update', 'reserve') and configured is not None:
+            require(configured == config(), '节点配置已变更，请重试')
         if action in ('snapshot', 'query'):
             return [t for t in tasks.values() if not args.get('id') or args['id'] == t['id']]
         require(isinstance(session, str) and session, '需要会话身份')
@@ -185,21 +257,34 @@ def store(args, session, hosts, configured=None):
 
 def attach_titles(hosts, tasks):
     plans = {t['id']: t for t in tasks if t['status'] == 'queued'}
+    running = set()
     for host in hosts.values():
         for job in host['jobs']:
+            job.pop('plan_id', None)
             plan = plans.get(job.pop('plan_hint', None))
-            if (plan and plan['vm'] == host['vm'] and set(plan['gpus']) == set(job['gpus'])
-                    and not job.get('summary')):
-                job.update(summary=plan['name'], plan_id=plan['id'])
+            if plan and plan['vm'] == host['vm'] and set(plan['gpus']) == set(job['gpus']):
+                job.setdefault('summary', plan['name'])
+                job['plan_id'] = plan['id']
+                running.add(plan['id'])
+    # Running is an observation, not a transition in the reservation state machine.
+    return [dict(t, status='running') if t['status']=='queued' and t['id'] in running else t for t in tasks]
 
 
 def run(args, session):
     action = args['action']
+    if action in ('nodes_get', 'nodes_save'):
+        require(session == 'view', '仅允许通过界面维护节点')
+        if action == 'nodes_get':
+            revision, hosts = read_nodes(config_path(), editing=True)
+            return dict(revision=revision, hosts=list(hosts.values()))
+        return store(args, session, {})
     configured = config() if action in ('snapshot', 'check', 'reserve', 'register', 'update') else {}
     hosts = {}
     if action == 'snapshot':
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
             hosts = {m['vm']: m for m in pool.map(machine, configured.values())}
+            for vm, host in hosts.items():
+                host['name'] = configured[vm]['name']
     elif action in ('check', 'reserve'):
         rows = store({'action': 'query', 'id': args.get('id')}, session, {})
         require(args.get('id') and rows and rows[0]['vm'] in configured, '计划或主机不存在')
@@ -207,7 +292,7 @@ def run(args, session):
         hosts[vm] = machine(configured[vm])
     tasks = store(args, session, hosts, configured)
     if action == 'snapshot':
-        attach_titles(hosts, tasks)
+        tasks = attach_titles(hosts, tasks)
         return dict(hosts=list(hosts.values()), tasks=tasks, at=int(time.time()))
     return tasks
 

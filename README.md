@@ -29,10 +29,22 @@ Choose the main page or the right sidebar in **Display settings**. The sidebar n
 
 ## Configuration
 
-No file is required: the default is one host named `local` with **no log access**. On the DSH host, save the following as `~/.config/dsh-gpu-lab/config.json` or point `DSH_GPU_LAB_CONFIG` to your own JSON file. Remove the SSH entry unless you have configured it. Refresh to load changes.
+Open **Server nodes** in the live view. The default is one host named `local` with **no log access**. Choose **Add SSH node**, enter a stable ID, display name, trusted SSH alias and optional log directories (one per line). Choose **Save and refresh** and check the next sample. Saving does not guarantee connectivity. Demo mode never edits real nodes.
+
+The DSH owner manages 1–32 nodes shared by all sessions, with at most one local node. Rename nodes using the display name, not the ID. Pending or queued plans and active reservations block removal or redirection of their node. If another window saved changes first, reload the node list before editing again.
+
+### Import from SSH config
+
+1. Expand **Server nodes → Import from SSH config**. This lists explicit `Host` aliases in the DSH user's `~/.ssh/config` on the server, not on the browser machine. It makes no connections. Regular `Include` files inside `.ssh` are supported; wildcard patterns, negated entries and IP addresses are skipped.
+2. Select up to eight trusted aliases and click **Test selected connections** to query hostnames and GPU model counts via `nvidia-smi`. Tests require non-interactive SSH and verified host keys. Only use trusted OpenSSH configurations, including any proxy or jump settings.
+3. Add selected successful nodes to the draft. Check that different aliases do not point to the same machine, edit names and IDs, then **Save and refresh**. Log access starts disabled. Tests do not modify the node configuration or experiment queue.
+
+### Configuration file
+
+The UI and manual edits use the same file on the DSH host: `~/.config/dsh-gpu-lab/config.json` or the path in `DSH_GPU_LAB_CONFIG`. Example:
 
 ```json
-{"hosts":[{"id":"local","roots":[]},{"id":"node2","ssh":"gpu-box","roots":["/data/runs"]}]}
+{"hosts":[{"id":"local","name":"Workstation","roots":[]},{"id":"node2","name":"Training","ssh":"gpu-box","roots":["/data/runs"]}]}
 ```
 
 Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, digits, dots, underscores and hyphens, start with a letter or digit and are at most 64 characters. Omit `ssh` for the local host. Configure user, port and keys outside the plugin in OpenSSH; never paste credentials into this file. Only use trusted machines. The probe runs Python over SSH stdin. It reads compute process metadata, checks locks and optionally parses logs **on that node**. Configure `roots` as narrow, absolute, non-root directories. Never point two IDs at one host; reservations are keyed by ID and GPU index.
@@ -45,6 +57,8 @@ Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, d
 - **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%) and compute activity on a reserved card. Warnings are not proof of failure.
 
 ## Running job titles
+
+To link a job, add `"plan_id":"123456789abc"` to the `gpu-lab.json` described below, using the actual plan ID. A match requires the same ID, node and GPU set. Linked runs appear in Running and Submissions, not in waiting counts or duplicate timeline entries. Follow-up plans on those GPUs stay queued. This is a snapshot overlay: `query` retains registered states. Complete or cancel plans explicitly; a disappearing process does not imply success.
 
 The progress view shows the start time, elapsed time, remaining time, estimated finish and estimated total duration. Start means the earliest readable GPU worker in the current run, not queue submission. Estimated total is the finish estimate minus that start, excluding previous attempts. Missing estimates are shown as unknown.
 

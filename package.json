@@ -19,10 +19,10 @@
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
-  "files": ["index.js", "client.js", "lab.py", "probe.py", "locale/en.json", "locale/zh.json", "icon.svg", "cordis.patch.yml", "README.zh.md", "config.example.json"],
+  "files": ["index.js", "client.js", "lab.py", "probe.py", "ssh_nodes.py", "locale/en.json", "locale/zh.json", "icon.svg", "cordis.patch.yml", "README.zh.md", "config.example.json"],
   "scripts": {
     "build": "node --check index.js && node --check client.js",
-    "test": "npm run build && python3 -IB verify.py && node --test test/*.test.js"
+    "test": "npm run build && python3 -IB verify.py && python3 -IB test/ssh_nodes_test.py && node --test test/*.test.js"
   },
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},
