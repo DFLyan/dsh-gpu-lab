@@ -4,6 +4,12 @@
 
 See which GPUs have compute processes, inspect training progress and coordinate the next experiment across DSH sessions. GPU Lab never launches, kills or schedules a process. Its queue is a shared plan, not a cluster scheduler.
 
+| GPU workspace · 16 GPUs across two hosts | Experiment queue · shared across sessions |
+|:---:|:---:|
+| [![GPU utilization, memory and temperature by device](docs/images/workspace.png)](docs/images/workspace.png) | [![Queued and completed experiments with GPU assignments](docs/images/queue.png)](docs/images/queue.png) |
+
+Select either screenshot to enlarge it. These Chinese sidebar views show a customized deployment with sample host names and experiment records.
+
 ## Install from a source checkout
 
 Use DSH Web 0.3.0-rc.2, Python 3.9+ on the host and monitored machines, Linux `/proc`, `nvidia-smi` and `lslocks` (util-linux). Remote nodes require OpenSSH with a trusted host key and non-interactive access. No pip or npm dependencies, build steps or install hooks are required.
@@ -39,6 +45,8 @@ Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, d
 - **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%) and compute activity on a reserved card. Warnings are not proof of failure.
 
 ## Running job titles
+
+The progress view shows the start time, elapsed time, remaining time, estimated finish and estimated total duration. Start means the earliest readable GPU worker in the current run, not queue submission. Estimated total is the finish estimate minus that start, excluding previous attempts. Missing estimates are shown as unknown.
 
 Inside an allowed root, put `gpu-lab.json` containing `{"summary":"Image classifier · frozen backbone"}` in the output or log directory (single-line label, 120 characters, file ≤2 KiB). Alternatively include a directory named `gpu-lab-<plan ID>` in the output or log directory path. A queued plan's title is reused only when the ID, host and GPU set match. Explicit summaries win. Otherwise the UI infers a task type from the program name and shows GPU count, known step budget and PID. Labels are shared; keep secrets out.
 

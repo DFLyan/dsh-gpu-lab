@@ -166,6 +166,27 @@ def describe(pid):
     return parent, label, log, out, maximum
 
 
+def add_start_times(jobs, proc):
+    # Current worker group only: a launcher can survive several restarts.
+    try:
+        hz = os.sysconf('SC_CLK_TCK')
+        boot = time.time() - float((proc / 'uptime').read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return
+    for job in jobs:
+        starts = []
+        for pid in job['pids']:
+            try:
+                fields = (proc / pid / 'stat').read_bytes().rsplit(b')', 1)[1].split()
+                start = int(boot + int(fields[19]) / hz)  # stat field 22
+                if 0 < start <= time.time():
+                    starts.append(start)
+            except (OSError, ValueError, IndexError):
+                continue
+        if starts:
+            job['started_at'] = min(starts)
+
+
 def probe():
     cards, jobs, sources, warnings = {}, {}, {}, []
     for i, uuid, name, used, total, util, temp in query('gpu', 'index,uuid,name,memory.used,memory.total,utilization.gpu,temperature.gpu'):
@@ -194,6 +215,7 @@ def probe():
             job['gpus'].append(card['i'])
         if pid not in job['pids']:
             job['pids'].append(pid)
+    add_start_times(jobs.values(), PROC)
     for key, job in jobs.items():
         try:
             enrich(job, *sources[key], warnings)

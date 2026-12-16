@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   function demoSnapshot() {
     const at = Math.floor(Date.now()/1000)
     const card = (i,util,used,temp) => ({i,util,used,total:24576,temp,pids:util?[900+i]:[]})
-    const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
+    const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,started_at:at-5400,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
     return {at,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
       {vm:'node2',host:'demo-02',cards:[card(0,0,0,31),card(1,0,0,33),card(2,0,0,32)],jobs:[]}],tasks:[
       {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',created:at-900,start:at+3600,minutes:45},
@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     const t=ctx.locale.bind('dshGpuLab')
     // Display preferences are local to the browser, never part of the shared GPU queue.
     const labels = {
+      started:['本次启动','Run started'], finish:['预计结束','Est. finish'], elapsed:['已运行','Elapsed'], left:['预计剩余','Remaining'], duration:['预计总耗时','Est. total'],
+      hours:['小时','h'], mins:['分','m'], secs:['秒','s'], timingUnknown:['未知','Unknown'],
       interval:['自动刷新间隔（秒）','Refresh interval (seconds)'], range:['5–3600 秒，按回车或移开焦点保存','5–3600 seconds. Press Enter or leave the field to save.'], invalid:['请输入 5–3600 之间的整数，未保存','Not saved. Enter a whole number from 5 to 3600.'],
       settings:['显示设置','Display settings'], position:['显示位置','Open in'], main:['主页面','Main page'], right:['右侧栏','Right sidebar'],
       modules:['显示内容 · 至少保留一项','Visible sections · keep at least one'], overview:['GPU 工作区状态','GPU workspace'],
@@ -114,6 +116,19 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
             control(l('only'),()=>save({visible:[k]}),{'aria-label':l('only')+' '+caption(k)}))),
           line(control(l('all'),()=>save({visible:tabs})),control(l('reset'),()=>{edit(null);save(defaults);choose('main')})),!invalid&&small(l(available?'saved':'temporary'))))
       return {visible,page:active,go:k=>save({active:k}),auto,seconds,toggle:v=>save({auto:v}),settings}
+    }
+    function timing(job,at,time) {
+      const start=job.started_at>0&&job.started_at<=at?job.started_at:null
+      const end=job.eta>at?job.eta:null
+      const unknown=l('timingUnknown')
+      function duration(seconds) {
+        if(seconds<60) return seconds+l('secs')
+        const minutes=Math.floor(seconds/60), hours=Math.floor(minutes/60)
+        return (hours?hours+l('hours')+' ':'')+minutes%60+l('mins')
+      }
+      return div('run-times',
+        line(small(l('started')+' '+(start?time(start):unknown)),small(l('finish')+' '+(end?time(end):unknown))),
+        line(h('span',null,l('elapsed')+' '+(start?duration(at-start):unknown)),h('span',null,l('left')+' '+(end?duration(end-at):unknown)),bold(l('duration')+' '+(start&&end?duration(end-start):unknown))))
     }
     function submissions(tasks,time) {
       return [title(l('submissions')+' · '+tasks.length),small(l('registered')),!tasks.length&&div('row',l('empty')),
@@ -184,8 +199,8 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       }
       function running() {
         return [title(t('running')+' · '+jobs.length),!jobs.length&&small(t(cards.length?'noJobs':'noCards')),...jobs.map(j=>section(
-          line(bold(jobTitle(j)),tag(place(j))),small(`${t('process')}: ${j.name}${j.plan_id?' · ID '+j.plan_id:''}`),line(`Step ${j.step??unknown} / ${j.total??unknown}`,bold(t('remaining')+' '+(j.eta>at?Math.ceil((j.eta-at)/60)+' '+t('min'):unknown))),
-          j.step!=null&&j.total>0&&bar(100*j.step/j.total),line('Loss '+(j.loss??unknown),small(j.speed?j.speed+' s/step · '+(j.basis||''):'—'),bold('ETA '+time(j.eta))),
+          line(bold(jobTitle(j)),tag(place(j))),small(`${t('process')}: ${j.name}${j.plan_id?' · ID '+j.plan_id:''}`),line(`Step ${j.step??unknown} / ${j.total??unknown}`,small(j.speed?j.speed+' s/step · '+(j.basis||''):'—')),
+          j.step!=null&&j.total>0&&bar(100*j.step/j.total),timing(j,at,time),line('Loss '+(j.loss??unknown)),
           details(t('evidence'),div('','PID '+(j.pids||[]).join(', ')),div('',t('log')+': '+(j.log||unknown)),div('','Trainer: '+(j.state||unknown)+' · '+t('saved')+' '+(j.saved??unknown)))))]
       }
       function queue() {

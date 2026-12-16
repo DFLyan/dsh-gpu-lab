@@ -72,10 +72,12 @@ def verify(home):
     log.write_text('SECRET | 3/10 [00:06<00:14, 2.00s/it]')
     (proc / '42').mkdir(parents=True)
     (proc / '42/cmdline').write_bytes(b'torchrun\0')
+    (proc / 'uptime').write_text('1000.00 0.00')
     for pid in ('51', '52'):
         base = proc / pid
         (base / 'fd').mkdir(parents=True)
-        (base / 'stat').write_text(f'{pid} (python) S 42')
+        ticks = (800 if pid == '52' else 900) * os.sysconf('SC_CLK_TCK')
+        (base / 'stat').write_text(f'{pid} (python) worker) S 42 ' + '0 ' * 17 + str(ticks))
         (base / 'cmdline').write_bytes(f'python\0train.py\0--token=SECRET\0--output_dir={folder.parent}\0'.encode())
         (base / 'fd/1').symlink_to(log)
 
@@ -90,6 +92,10 @@ def verify(home):
         result = probe()
         assert 'SECRET' not in json.dumps(result) and str(home) not in json.dumps(result)
         job, = result['jobs']
+        assert 200 <= result['at'] - job['started_at'] <= 201
+        (proc / 'uptime').write_text('')
+        assert 'started_at' not in probe()['jobs'][0]
+        (proc / 'uptime').write_text('1000.00 0.00')
         assert job['gpus'] == [0, 11] and job['step'] == 3 and job['saved'] == 2
         assert job['loss'] == '0.6' and job['eta'] - result['at'] in (13, 14)
         assert result['cards'][1]['locked']

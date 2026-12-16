@@ -52,6 +52,10 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
     btn.props.onClick()
     const view = render()
     assert.ok(JSON.stringify(view).includes(dict.mock))
+    if(key==='running') {
+      assert.ok(JSON.stringify(view).includes(dict.started))
+      assert.ok(JSON.stringify(view).includes(`${dict.duration} 2${dict.hours} 30${dict.mins}`))
+    }
     assert.equal(buttons(view).slice(-6)[idx].props['aria-pressed'],true)
   }
   const only=k=>buttons(render()).find(b=>b.props['aria-label']===dict.only+' '+dict[k]).props.onClick()
