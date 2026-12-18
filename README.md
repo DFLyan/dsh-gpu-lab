@@ -10,6 +10,10 @@ See which GPUs have compute processes, inspect training progress and coordinate 
 
 Select either screenshot to enlarge it. These Chinese sidebar views show a customized deployment with sample host names and experiment records.
 
+## First stable release · 1.0.0
+
+Earlier GitHub builds such as 1.4.2 used development numbering. The stable line starts at 1.0.0 with the research dashboard, historical evidence and conversation navigation intact. Because the new number is lower, an upgrade prompt may not appear. Back up your configuration and records, note the configuration path and disable the old plugin before switching sources. Do not enable two copies of `gpu_lab`. Once available on npm, install with `dsh plugin --profile web add dsh-gpu-lab@1.0.0`. If the release is still unavailable due to registry or minimum-age policies, use the source instructions below.
+
 ## Install from a source checkout
 
 Use DSH Web 0.3.0-rc.2, Python 3.9+ on the host and monitored machines, Linux `/proc`, `nvidia-smi` and `lslocks` (util-linux). Remote nodes require OpenSSH with a trusted host key and non-interactive access. No pip or npm dependencies, build steps or install hooks are required.

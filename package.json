@@ -1,6 +1,7 @@
 {
   "name": "dsh-gpu-lab",
-  "version": "1.4.2",
+  "version": "1.0.0",
+  "publishConfig": {"access":"public", "registry":"https://registry.npmjs.org/"},
   "description": "GPU Lab for DeepSeek Harness: monitor NVIDIA GPUs, track training progress and coordinate advisory reservations across sessions.",
   "author": "DFLyan",
   "license": "MIT",

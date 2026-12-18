@@ -819,7 +819,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       }
       const views={overview,running,queue,submissions:()=>submissions(tasks,time,nodeLabel),research:()=>[h(Research,{key:demo?'demo':'live',research:demo?demo.research:synced?.research??data?.research,tasks:demo?tasks:synced?.tasks??tasks,jobs,at,nodeLabel,time,stale:!demo&&(!data||!!error),demo:!!demo,onSynced:patch=>{showSync(patch);refresh(n=>n+1)}})],chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
       return div('gpuLab lab-shell',h('style',null,css+settingsCSS+layoutCSS+'@container(max-width:540px){.gpuLab article{padding:12px}.gpuLab h1{font-size:18px}.gpuLab button{padding:4px 7px}}'),h('article',null,
-        h('header',{className:'line'},div('',h('h1',null,t('title'),' ',h('span',{style:{fontSize:'12px',fontWeight:500,whiteSpace:'nowrap',opacity:0.8}},'v1.4.2')),small(t('stamp')+' · '+time(at))),
+        h('header',{className:'line'},div('',h('h1',null,t('title'),' ',h('span',{style:{fontSize:'12px',fontWeight:500,whiteSpace:'nowrap',opacity:0.8}},'v1.0.0')),small(t('stamp')+' · '+time(at))),
           div('tools',button(t(demo?'live':'demo'),()=>{setDemo(demo?null:demoSnapshot(l));if(demo)setLive(null)},{'aria-pressed':!!demo}),
             !demo&&button(t(auto?'pause':'resume'),()=>toggle(!auto)),!demo&&button(t(busy?'busy':'refresh'),()=>refresh(tick+1),{disabled:busy}),!tab&&button(t('back'),()=>ctx.layout.selectPanel(null)))),
         div('lab-config',settings,!demo&&h(NodeSettings,{hosts,onSaved:()=>refresh(n=>n+1)})),fallback&&div('notice',l('unavailable')),
