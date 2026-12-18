@@ -55,6 +55,23 @@ Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, d
 - **Progress:** redirect stdout/stderr to a `.log`, `.out` or `.txt` below a configured root. For Hugging Face Trainer, pass `--output_dir` pointing to a subdirectory with `trainer_state.json` or numbered checkpoints. Saved steps can lag. ETA uses remaining steps × observed tqdm seconds/iteration, not GPU utilization. Missing, stale or incompatible rates leave ETA unknown; evaluation and checkpoint overhead may change completion time.
 - **Queue / Timeline:** plans registered by cooperating agents; no inference from chat history, arbitrary scripts or scheduler queues. The timeline uses Unix seconds for planned start, minutes for planned duration and the viewer's local time. Incomplete times have no bar.
 - **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%) and compute activity on a reserved card. Warnings are not proof of failure.
+- **Subagents:** select a loaded DSH root session to see its delegation tree, task descriptions and activity. Inactive means no turn is running, not that the task succeeded or failed. Plans match only by exact registering session ID. A parent's plans are not attributed to its children.
+
+The read-only tree uses DSH's subagent catalog, not training logs. It never starts or wakes agents. It displays conversation titles, task descriptions and models. Missing titles appear as “Untitled conversation”; session IDs are used internally. If you have customized visible views, enable **Subagents** in display settings.
+
+## Research across conversations
+
+**Installing mid-project?** Click **Research → Smart sync**. No initial journal is required. Set `DSH_GPU_LAB_RECORDS` on the DSH host before startup to point to the project's records directory, or use `records/` beside the node configuration. Without reports, you can still start from registered plans. Sync runs only on demand, without a model call, conversation scraping, or queue changes.
+
+The scanner reads the project's `WORKLOG.md`, `RUNNING_JOBS.md`, `benchmark_results_log.md`, `experiment_registry.md`, `experiment_backlog.md` and bounded Markdown/JSON reports in `reports/` and `plans/`. Only include material suitable for display in GPU Lab. Explicit links such as `plan 0123456789ab; topic: Vision; result: accuracy 89%` or a plan title prefixed with `[topic: Vision]` allow automatic grouping. Ambiguous plans go to **Review** for assignment to an existing or new line. Logs without plan IDs do not create tasks. Check quoted evidence against the original before drawing conclusions.
+
+On repeat sync, unchanged files are reused unless the set of known IDs changes. Confirmations and evidence are stored separately under `~/.local/share/dsh-gpu-lab/research-*.json`, keyed by configuration and source directory. The optional curated journal takes precedence; if absent, the host checks `reports/gpu_lab_research.json` under the records directory.
+
+The Research view groups experiments by project and research question. Expand a line to see its stage, findings, planned work and matching GPU runs. Copy [the fictional example](research.example.json) to `research.json` next to the node configuration (default `~/.config/dsh-gpu-lab/research.json`). The host owner or an authorized research assistant maintains the journal. It is read on refresh, without scraping conversations or inferring project membership from names.
+
+Set `projects[].name`, `updated` and `lines`. Each line records `name`, `question`, `stage`, `status` (`active`, `paused`, `planned`, `done`), `summary`, `next`, `source` and `runs`. Add the exact 12-character plan ID returned on registration to `runs[].id`, once across the entire catalog. Include the run name, date, result and evidence location. `source` is plain text, never opened. Update findings and timestamps as evidence arrives; replace the journal atomically. GPU observations and plan states refresh independently of the written findings. Next steps are not scheduled automatically.
+
+Limits: 1 MiB, 32 projects, 256 lines, 2048 plans. Missing or malformed journals do not block GPU monitoring.
 
 ## Running job titles
 

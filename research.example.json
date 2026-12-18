@@ -1,0 +1,44 @@
+{
+  "projects": [
+    {
+      "name": "Paper Orchard (fictional demo)",
+      "updated": "2026-01-12",
+      "lines": [
+        {
+          "name": "Leaf silhouettes",
+          "question": "Does rotation augmentation improve recognition of folded paper leaves?",
+          "stage": "Pilot comparison",
+          "status": "active",
+          "summary": "The pilot suggests fewer errors for tilted leaves. The test set is small.",
+          "next": ["Repeat with a second seed", "Check the upright subset"],
+          "source": "Demo notebook, leaf study",
+          "runs": [
+            {
+              "id": "000000000001",
+              "name": "Rotation pilot",
+              "result": "Two fewer errors on 40 tilted shapes (illustrative data).",
+              "source": "Demo notebook, table A",
+              "date": "2026-01-11"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Clockwork Reef (fictional demo)",
+      "updated": "2026-01-14",
+      "lines": [
+        {
+          "name": "Simulated sonar",
+          "question": "Can a smaller encoder preserve echo timing?",
+          "stage": "Design",
+          "status": "planned",
+          "summary": "No runs yet.",
+          "next": ["Define an echo timing metric"],
+          "source": "Demo project outline",
+          "runs": []
+        }
+      ]
+    }
+  ]
+}

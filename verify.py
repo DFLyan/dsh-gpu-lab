@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
+version = json.loads((HERE / 'package.json').read_text())['version']
+assert "'v" + version + "'" in (HERE / 'client.js').read_text(), 'Header version differs from package version'
 
 
 def verify(home):

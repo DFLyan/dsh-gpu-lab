@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -270,7 +271,39 @@ def attach_titles(hosts, tasks):
     return [dict(t, status='running') if t['status']=='queued' and t['id'] in running else t for t in tasks]
 
 
+def research_data(request=None, tasks=None):
+    reader = runpy.run_path(str(Path(__file__).with_name('research.py')))['read_research']
+    sync = runpy.run_path(str(Path(__file__).with_name('research_sync.py')))
+    journal = config_path().with_name('research.json')
+    root = Path(os.getenv('DSH_GPU_LAB_RECORDS') or journal.with_name('records')).expanduser().absolute()
+    # Never share an import between different configured source roots or journals.
+    key = hashlib.sha256(os.fsencode(journal.absolute()) + b'\0' + os.fsencode(root)).hexdigest()[:20]
+    state = DB.with_name('research-' + key + '.json')
+    # A late installation can reuse the project's existing curated journal.
+    base = reader(journal if os.path.lexists(journal) else root/'reports/gpu_lab_research.json')
+    if request is None:
+        return sync['load_synced'](base, state)
+    if base.get('error'):
+        raise Invalid('unavailable')
+    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        return sync['sync_research'](base, root, state, tasks, request)
+    except ValueError as exc:
+        raise Invalid(str(exc) if str(exc) in ('busy', 'invalid', 'conflict') else 'unavailable') from None
+
+
+def research_snapshot():
+    try:
+        return research_data()
+    except Exception:
+        return dict(projects=[], error=True)
+
+
 def run(args, session):
+    if args['action'] == 'research_sync':
+        require(session == 'view' and isinstance(args.get('request'), dict), 'invalid')
+        tasks = store({'action':'query'}, session, {})
+        return dict(tasks=tasks, research=research_data(args['request'], tasks))
     action = args['action']
     if action in ('nodes_get', 'nodes_save'):
         require(session == 'view', '仅允许通过界面维护节点')
@@ -293,7 +326,7 @@ def run(args, session):
     tasks = store(args, session, hosts, configured)
     if action == 'snapshot':
         tasks = attach_titles(hosts, tasks)
-        return dict(hosts=list(hosts.values()), tasks=tasks, at=int(time.time()))
+        return dict(hosts=list(hosts.values()), tasks=tasks, research=research_snapshot(), at=int(time.time()))
     return tasks
 
 

@@ -1,1 +1,1 @@
-{"meta":{"title":"GPU 实验中心 · GPU Lab","description":"在侧栏查看本地与 SSH 主机的 NVIDIA GPU 和训练进度，通过 gpu_lab 跨会话管理计划与协作预留。不启动或终止任务。"}}
+{"meta":{"title":"GPU 实验中心 · GPU Lab","description":"查看本机与 SSH 节点的 NVIDIA GPU、训练进度及子智能体会话树，按科研主线追踪实验结果与下一步方案，通过 gpu_lab 管理计划与协作预留。不启动或终止任务。"}}

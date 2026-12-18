@@ -5,13 +5,22 @@ import { runInNewContext } from 'node:vm'
 
 // Smoke test the actual client factory without a browser or any network access.
 const script = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved display preferences`, () => {
+const legacy=['overview','running','queue','submissions','chart','alerts']
+for (const lang of ['zh','en']) test(`client: ${lang}, eight sections, preferences, research and agent refresh`, async () => {
   let factory, page, cursor, saved, opened, selected
+  saved=JSON.stringify({visible:lang==='zh'?legacy:[...legacy,'agents'],sectionsVersion:lang==='zh'?undefined:2,active:'chart',seconds:15})
   const dict={}
   const values = []
+  const effects=[],requests=[]
+  const fetch=(url,{signal,...options})=>new Promise(resolve=>requests.push({url,signal,...options,respond:(data,status=200)=>resolve({status,ok:!!data&&status<400,json:async()=>data})}))
   const react = {
     createElement: (type, props, ...children) => ({type,props,children}),
-    useEffect(fn,deps) { if(!deps.length) fn() },
+    useEffect(fn,deps) {
+      const idx=cursor++,previous=effects[idx]
+      if(previous&&deps.every((x,i)=>Object.is(previous.deps[i],x)))return
+      previous?.cleanup?.()
+      effects[idx]={deps,cleanup:fn()}
+    },
     useState(initial) {
       const i = cursor++
       if (!(i in values)) values[i] = initial
@@ -19,7 +28,7 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
     }
   }
   const loader = { load(spec) { factory = spec.factory } }
-  runInNewContext(script, { window: { __ModuleLoader__: loader,localStorage:{getItem:()=>saved||null,setItem:(_,s)=>{saved=s}} } })
+  runInNewContext(script, { fetch,AbortController,setTimeout,clearTimeout,window: { __ModuleLoader__: loader,localStorage:{getItem:()=>saved||null,setItem:(_,s)=>{saved=s}} } })
   factory(() => react).apply({
     locale: { register(_, all) { Object.assign(dict,all[lang]) }, bind: () => key => { assert.ok(dict[key]); return dict[key] } },
     layout:{selectPanel:id=>{selected=id}},
@@ -37,6 +46,18 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
     return node?.children?.map(interval).find(Boolean)
   }
   assert.equal(interval(render()).value,15)
+  assert.ok(buttons(render()).find(b=>b.children[0]===dict.chart).props['aria-pressed'])
+  assert.ok(buttons(render()).some(b=>b.children[0]===dict.agents))
+  assert.ok(buttons(render()).some(b=>b.children[0]===dict.research))
+  function find(node,predicate) {
+    if(predicate(node))return node
+    return node?.children?.map(c=>find(c,predicate)).find(Boolean)
+  }
+  find(render(),n=>n?.type==='label'&&n.children.includes(dict.research)).children[0].props.onChange({target:{checked:false}})
+  assert.ok(!buttons(render()).some(b=>b.children[0]===dict.research))
+  find(render(),n=>n?.type==='label'&&n.children.includes(dict.agents)).children[0].props.onChange({target:{checked:false}})
+  assert.deepEqual(JSON.parse(saved).visible,legacy)
+  assert.ok(!buttons(render()).some(b=>b.children[0]===dict.agents))
   buttons(render()).find(b=>b.children[0]===dict.pause).props.onClick()
   for(const n of [5,3600,27,4,3601,7.5,'']) {
     interval(render()).onChange({target:{value:String(n)}})
@@ -47,7 +68,7 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
   buttons(render()).find(b=>b.children[0]===dict.reset).props.onClick()
   assert.equal(interval(render()).value,15)
   buttons(render())[0].props.onClick()
-  for (const [idx,key] of ['overview','running','queue','submissions','chart','alerts'].entries()) {
+  for (const [idx,key] of [...legacy,'agents','research'].entries()) {
     const btn = buttons(render()).find(b => b.children[0].startsWith(dict[key]))
     btn.props.onClick()
     const view = render()
@@ -61,7 +82,89 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
       assert.ok(JSON.stringify(view).includes(dict.started))
       assert.ok(JSON.stringify(view).includes(`${dict.duration} 2${dict.hours} 30${dict.mins}`))
     }
-    assert.equal(buttons(view).slice(-6)[idx].props['aria-pressed'],true)
+    assert.equal(buttons(view).slice(-8)[idx].props['aria-pressed'],true)
+    if(key==='research') {
+      const component=find(view,n=>n?.type?.name==='Research')
+      const draw=overrides=>{render();return component.type({...component.props,...overrides})}
+      const metrics=tree=>find(tree,n=>n?.props?.className==='stats').children.map(x=>x.children[1].children[0])
+      const first=draw(),text=JSON.stringify(first)
+      assert.deepEqual(metrics(first),[1,2,1,1])
+      for(const s of [dict.exampleQuestion,dict.exampleFinding,dict.exampleResult,dict.exampleNext,dict.noResult,'demo/pilot.md',
+        '3600 / 6000','3500','0.318','GPU 0, 1','ETA','/demo/vision.log','Training • demo','Validation • demo'])assert.ok(text.includes(s),s)
+      assert.ok(!text.includes('Ablation • demo'))
+      assert.equal(text.split('/demo/vision.log').length,2,'telemetry once across several stages')
+      const research={projects:[{name:'P',lines:[{name:'L',runs:[{id:'demo-0',activity:{text:'<a>latest',source:'note.md'}},
+        {id:'demo-0'},{id:'demo-01'},{name:'Historical only',result:'Recorded'}]}]}]}
+      const custom=draw({research,stale:true,jobs:[{plan_id:'demo-0',vm:'local',gpus:[0],log:'log',loss:0,step:0,saved:0},{plan_id:'demo',summary:'Unrelated'}, {summary:'No ID'}]})
+      assert.deepEqual(metrics(custom),[1,2,1,0])
+      const log=JSON.stringify(custom)
+      for(const s of [dict.oldSample,dict.latestRecord,'<a>latest','note.md',dict.notRegistered,'Loss 0','Recorded'])assert.ok(log.includes(s),s)
+      assert.ok(!log.includes('Unrelated')&&!log.includes('No ID')&&!log.includes(dict.researchLog+' · log'))
+      assert.ok(JSON.stringify(draw({research:{error:true}})).includes(dict.researchError))
+      assert.ok(JSON.stringify(draw({research:undefined})).includes(dict.researchEmpty))
+      find(first,n=>n?.type==='select').props.onChange({target:{value:dict.exampleAudio}})
+      const second=draw()
+      assert.deepEqual(metrics(second),[1,0,0,0])
+      assert.ok(JSON.stringify(second).includes(dict.exampleNoise))
+      assert.ok(!JSON.stringify(second).includes('Training • demo'))
+      const command=(tree,key)=>buttons(tree).find(b=>b.children[0]===dict[key]).props
+      const mutate=(tree,key,value)=>find(tree,n=>n?.props?.['aria-label']===dict[key]).props.onChange({target:{value}})
+      const previous=requests.length
+      assert.equal(command(first,'syncNow').disabled,true)
+      await command(first,'syncNow').onClick()
+      assert.equal(requests.length,previous,'demo cannot touch real records')
+      let stored={research:{projects:[]},tasks:[]}
+      const redraw=()=>draw({...stored,demo:false,onSynced:patch=>{stored=patch}})
+      const update=command(redraw(),'syncNow').onClick()
+      const req=requests.at(-1)
+      assert.equal(req.url,'/api/dsh-gpu-lab/research-sync')
+      assert.equal(req.method,'POST');assert.equal(req.headers['x-gpu-lab'],'research')
+      assert.equal(req.headers['Content-Type'],'application/json');assert.equal(req.body,'{}')
+      assert.ok(command(redraw(),'syncBusy').disabled)
+      const evidence=[{text:'<data>literal',source:'example.md:5',date:'2026-01-01',kind:'log'}]
+      const pending=[{id:'000000000001',name:'New trial',evidence}]
+      const sync={at:12345,scanned:3,reused:2,skipped:1,linked:0,revision:'r1'}
+      req.respond({research:{projects:[],pending,sync},tasks:[]});await update
+      const review=redraw()
+      for(const s of [dict.syncOk,dict.syncPending,dict.syncScanned+' 3','New trial','<data>literal','example.md:5'])assert.ok(JSON.stringify(review).includes(s),s)
+      command(review,'syncReview').onClick()
+      assert.ok(command(redraw(),'syncConfirm').disabled)
+      mutate(redraw(),'syncNewProject',' Project ');mutate(redraw(),'syncNewLine',' Alpha ')
+      const submit=command(redraw(),'syncConfirm').onClick()
+      assert.deepEqual(JSON.parse(requests.at(-1).body),{id:pending[0].id,revision:'r1',project:'Project',line:'Alpha'})
+      const projects=[{name:'Project',lines:[{name:'Alpha',autoNext:['Check signals'],runs:[pending[0]]}]}]
+      requests.at(-1).respond({research:{projects,pending:[],sync:{...sync,revision:'r2'}},tasks:[{id:pending[0].id,name:'Active trial',sessionTitle:'Trial chat'}]});await submit
+      const assigned=JSON.stringify(redraw())
+      for(const s of [dict.syncAssigned,dict.syncNext,'Check signals','Trial chat','<data>literal'])assert.ok(assigned.includes(s),s)
+      assert.ok(!assigned.includes(dict.syncPending))
+      stored.research.pending=[{id:'000000000002',name:'Review me'}]
+      command(redraw(),'syncReview').onClick()
+      mutate(redraw(),'syncLine','existing:Alpha')
+      const conflict=command(redraw(),'syncConfirm').onClick()
+      assert.deepEqual(JSON.parse(requests.at(-1).body),{id:'000000000002',revision:'r2',project:'Project',line:'Alpha'})
+      requests.at(-1).respond({error:'PRIVATE'},409);await conflict
+      assert.ok(JSON.stringify(redraw()).includes(dict.syncChanged)&&!JSON.stringify(redraw()).includes('PRIVATE'))
+      stored.research.sync.revision='r3'
+      assert.ok(command(redraw(),'syncConfirm').disabled,'draft cannot use a revised catalog without review')
+    }
+    if(key==='agents') {
+      const tree=find(view,n=>n?.props?.className==='gpu-agents')
+      const text=JSON.stringify(tree)
+      for(const s of [dict.agentInfo,dict.agentDemoReview,'train/eval',dict.agentIdle,'GPU 0, 1',dict.modelUsed,'Example-Model',dict.modelUnknown])assert.ok(text.includes(s))
+      assert.ok(!text.includes('Ablation • demo'))
+      const child=find(tree,n=>n?.props?.['data-state']==='running')
+      assert.ok(JSON.stringify(child).includes('Validation • demo'))
+      assert.ok(!JSON.stringify(child).includes('Training • demo'))
+      assert.ok(text.includes('prepare'))
+      find(tree,n=>n?.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}})
+      const filtered=JSON.stringify(render())
+      assert.ok(filtered.includes('Training • demo')&&filtered.includes('Validation • demo'))
+      assert.ok(!filtered.includes('prepare'))
+      find(view,n=>n?.type==='select').props.onChange({target:{value:'demo-other'}})
+      const other=JSON.stringify(render())
+      assert.ok(other.includes('Ablation • demo')&&other.includes(dict.agentNoChildren))
+      assert.ok(!other.includes('train/eval'))
+    }
   }
   const only=k=>buttons(render()).find(b=>b.props['aria-label']===dict.only+' '+dict[k]).props.onClick()
   only('submissions')
@@ -71,6 +174,42 @@ for (const lang of ['zh','en']) test(`demo: ${lang}, six sections and saved disp
   only('overview')
   assert.ok(JSON.stringify(render()).includes('demo-01'))
   assert.ok(!JSON.stringify(render()).includes('Vision • demo'))
+  const agentCalls=()=>requests.filter(r=>r.url.includes('/agents'))
+  assert.equal(agentCalls().length,0,'demo and other pages never request session trees')
+  buttons(render()).find(b=>b.children[0]===dict.live).props.onClick()
+  buttons(render()).find(b=>b.children[0]===dict.pause).props.onClick()
+  only('agents')
+  render()
+  assert.equal(agentCalls().length,1)
+  const first=agentCalls()[0]
+  assert.equal(first.url,'/api/dsh-gpu-lab/agents')
+  const roots=[{id:'one',name:'GPU review'},{id:'two/other',name:'GPU review'}]
+  first.respond({roots,rootId:'one',rows:[{id:'one',name:'lead',depth:0,status:'running'},
+    {id:'nested',name:'nested name',depth:1,parentId:'one',status:'running'}],at:1234})
+  await new Promise(resolve=>setImmediate(resolve))
+  const tree=render()
+  assert.deepEqual(find(tree,n=>n?.type==='select').children.map(n=>n.children[0]),['GPU review (1)','GPU review (2)'])
+  assert.ok(!JSON.stringify(tree).includes('ID nested'))
+  assert.ok(JSON.stringify(tree).includes('nested name'),'agent tree renders before telemetry loads')
+  find(tree,n=>n?.type==='select').props.onChange({target:{value:roots[1].id}})
+  assert.ok(!JSON.stringify(render()).includes('nested name'))
+  const second=agentCalls().at(-1)
+  assert.equal(second.url,'/api/dsh-gpu-lab/agents?root=two%2Fother')
+  find(render(),n=>n?.type==='select').props.onChange({target:{value:'one'}})
+  render()
+  assert.ok(second.signal.aborted)
+  second.respond({roots,rootId:roots[1].id,rows:[{id:'x',name:'expired name',status:'running'}],at:1235})
+  agentCalls().at(-1).respond(null)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(!JSON.stringify(render()).includes('expired name'))
+  assert.ok(JSON.stringify(render()).includes(dict.agentError))
+  buttons(render()).find(b=>b.children[0]===dict.agentReset).props.onClick()
+  render()
+  assert.equal(agentCalls().at(-1).url,first.url)
+  only('overview');render()
+  assert.ok(agentCalls().at(-1).signal.aborted)
+  agentCalls().at(-1).respond(null)
+  await new Promise(resolve=>setImmediate(resolve))
   buttons(render()).find(b=>b.children[0]===dict.right).props.onClick()
   assert.equal(selected,null)
   assert.equal(opened,'dsh-gpu-lab')

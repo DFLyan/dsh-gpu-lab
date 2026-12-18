@@ -5,6 +5,115 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
 
+function treeEndpoint(t, agents, subagents, extra={}) {
+  let route
+  apply({
+    get(key) { return {agents,subagents,...extra}[key] },
+    effect(fn) { t.after(fn()) },
+    connection:{fetch:{register(def) { if (def.path === '/api/dsh-gpu-lab/agents') route = def }}},
+    tools:{register() {}}
+  })
+  assert.deepEqual(route.methods,['GET'])
+  return (query='', signal) => route.fetch(new Request('http://localhost'+route.path+query,{signal}))
+}
+
+test('Agent trees: scoped service, active root, explicit selection, redaction and diagnostics', async t => {
+  const calls = []
+  const main = {id:'main',status:'running',prompt:'SECRET'}
+  const child = {id:'review',status:'idle'}
+  const other = {id:'other',status:'running'}
+  const live = [main,child,other]
+  const agents = {list:()=>live, get:id=>live.find(a=>a.id===id)}
+  const service = {
+    rootOf(agent) { return agent === child ? main : agent },
+    async listDescendants(id, signal) {
+      calls.push(id)
+      assert.ok(signal instanceof AbortSignal)
+      if (id === other.id) return []
+      return [
+        {id:'review',kind:'child',name:'reviewer',label:'Read\ncode',parentId:'main',activity:'running',prompt:'SECRET'},
+        {id:'nested',kind:'child',path:'reviewer/helper',parentId:'review',label:'x'.repeat(9999),activity:'inactive'},
+        ...['corrupt','unavailable','unsupported','SECRET'].map((reason,i)=>({id:'diag'+i,parentId:'main',kind:'diagnostic',reason,label:'SECRET'})),
+        {id:'orphan',parentId:'different',label:'SECRET'}
+      ]
+    }
+  }
+  for (const agent of live) agent.ctx = {get:key=>key==='subagents' ? service : undefined}
+  main.model={current:()=>({model:'selected',provider:'demo',private:'SECRET'})}
+  child.model={current:()=>({model:'next',provider:'demo'})}
+  const query = treeEndpoint(t,agents,undefined,{
+    sessions:{get:id=>agents.get(id)},
+    sessionTitle:{get:a=>a===main?{title:'Training comparison'}:undefined},
+    sessionQuery:{readTitleSnapshots:async ids=>ids.map(sessionId=>({sessionId,status:'fulfilled',value:{title:{title:'Evaluation'}}}))},
+    sessionPersistence:{stat:async id=>({header:{id}})},
+    sessionProjections:{
+      getProjections:a=>({values:{modelSelection:{lastUsed:a===child?{model:'live',provider:'route',key:'SECRET'}:null}}}),
+      getProjectionsFromCache:h=>({values:{modelSelection:{lastUsed:{model:h.id,provider:'history'}}}})
+    }
+  })
+  const response = await query()
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  const data = await response.json()
+  assert.equal(data.rootId,'main')
+  assert.equal(data.truncated,false)
+  assert.ok(Math.abs(Date.now()/1000-data.at)<5)
+  assert.deepEqual(data.roots,[{id:'main',name:'Training comparison'},{id:'other',name:'Evaluation'}])
+  assert.doesNotMatch(JSON.stringify(data),/SECRET/)
+  assert.deepEqual(data.rows.map(r=>r.status),['running','inactive','inactive','corrupt','unavailable','unsupported','unknown'])
+  assert.equal(data.rows[1].description,'Read code')
+  assert.deepEqual(data.rows[0].llm,{model:'selected',provider:'demo',source:'selected'})
+  assert.deepEqual(data.rows[1].llm,{model:'live',provider:'route',source:'lastUsed'})
+  assert.deepEqual(data.rows[2].llm,{model:'nested',provider:'history',source:'lastUsed'})
+  assert.equal(data.rows[3].llm,undefined)
+  assert.equal(data.rows[2].depth,2)
+  assert.equal(data.rows[2].name,'reviewer/helper')
+  assert.equal(data.rows[2].description.length,160)
+  assert.equal((await (await query('?root=other')).json()).rows.length,1)
+  for (const id of ['review','unloaded','constructor']) assert.equal((await query('?root='+id)).status,404)
+  for (const arg of ['','..%2Fx','main&root=other']) assert.equal((await query('?root='+arg)).status,400)
+  assert.deepEqual(calls,['main','other'])
+})
+
+test('Agent trees: several idle children do not outrank an executing child', async t => {
+  const first = {id:'active',status:'running'}, second = {id:'idle-tree',status:'running'}
+  const live = [first,second,{id:'busy',status:'running',root:first},
+    {id:'idle1',status:'idle',root:second},{id:'idle2',status:'idle',root:second}]
+  const query = treeEndpoint(t,{list:()=>live,get:id=>live.find(a=>a.id===id)}, {
+    rootOf:a=>a.root||a,
+    listDescendants:async id=>live.filter(a=>a.root?.id===id).map(a=>({id:a.id,parentId:id}))
+  })
+  const data = await (await query()).json()
+  assert.equal(data.rootId,'active')
+  assert.equal(data.rows[1].status,'running')
+})
+
+test('Agent trees: absent services and failures stay isolated, bounded and cancellable', async t => {
+  const absent = treeEndpoint(t)
+  assert.equal((await absent()).status,503)
+  const live = []
+  const agents = {list:()=>live, get:id=>live.find(a=>a.id===id)}
+  const service = {rootOf:a=>a, listDescendants:async()=>{throw Error('SECRET')}}
+  const query = treeEndpoint(t,agents,service)
+  assert.equal((await (await query()).json()).rootId,null)
+  live.push({id:'main',status:'idle'})
+  const failed = await query()
+  assert.equal(failed.status,503)
+  assert.doesNotMatch(await failed.text(),/SECRET/)
+  service.listDescendants = async()=>Array.from({length:300},(_,i)=>({id:'a'+i,parentId:'main'}))
+  const tree = await (await query()).json()
+  assert.equal(tree.rows.length,256)
+  assert.equal(tree.truncated,true)
+  const abort = new AbortController()
+  let cancelled = 0
+  service.listDescendants = (_,signal)=>new Promise(resolve=>signal.addEventListener('abort',()=>{cancelled++;resolve([])}))
+  const first=query('',abort.signal), second=query('',abort.signal)
+  assert.equal((await query()).status,429)
+  abort.abort()
+  assert.equal((await first).status,504)
+  assert.equal((await second).status,504)
+  assert.equal(cancelled,2)
+})
+
 test('Host plugin: real worker, isolated storage, two sessions and a simulated GPU', async t => {
   const home = await mkdtemp(join(tmpdir(), 'gpu-lab-test-'))
   const before = { ...process.env }
@@ -15,10 +124,11 @@ test('Host plugin: real worker, isolated storage, two sessions and a simulated G
   await writeFile(join(home, 'nvidia-smi'), `#!/bin/sh
 case "$1" in --query-gpu=*) echo '0,FAKE,Demo,0,8192,0,25';; esac\n`, { mode: 0o700 })
   await writeFile(join(home, 'lslocks'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
-  let api, nodes, ssh, tool, unload
+  delete process.env.DSH_GPU_LAB_RECORDS
+  let api, nodes, ssh, tool, unload, sync
   apply({
     effect(fn) { unload = fn() },
-    connection: { fetch: { register(route) { if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else api = route } } },
+    connection: { fetch: { register(route) { if(route.path.endsWith('/research-sync')) sync=route; else if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else if(route.path==='/api/dsh-gpu-lab') api = route } } },
     tools: { register(spec) { tool = spec } }
   })
   t.after(unload)
@@ -68,6 +178,29 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(a.session, 'a')
   assert.equal(a.status,'pending')
   assert.equal((await call('b','query')).tasks[0].id, a.id)
+  const journal=join(home,'.config','dsh-gpu-lab','research.json')
+  assert.deepEqual(sync.methods,['POST'])
+  const scan=(body={},headers={'content-type':'application/json','x-gpu-lab':'research'})=>sync.fetch(new Request('http://localhost'+sync.path,{method:'POST',headers,body:JSON.stringify(body)}))
+  assert.equal((await scan({},{})).status,415)
+  assert.equal((await scan({root:'/tmp'})).status,400)
+  assert.equal((await scan({action:'cancel',id:a.id})).status,400)
+  await assert.rejects(call('a','research_sync'),/Unknown/)
+  const records=join(home,'.config','dsh-gpu-lab','records')
+  await mkdir(records)
+  await writeFile(join(records,'WORKLOG.md'),`- 2026-01-02 12:00 计划 ${a.id} 评测结果：准确率 89%。\n`)
+  const first=await (await scan()).json()
+  assert.equal(first.research.pending[0].id,a.id)
+  assert.equal(first.research.sync.scanned,1)
+  assert.ok(first.research.pending[0].evidence[0].source.includes('WORKLOG.md'))
+  const decision={id:a.id,project:'Lab',line:'Vision',revision:first.research.sync.revision}
+  const accepted=await (await scan(decision)).json()
+  assert.equal(accepted.research.projects[0].lines[0].runs[0].id,a.id)
+  assert.equal((await scan(decision)).status,409)
+  const second=await (await scan()).json()
+  assert.equal(second.research.sync.reused,1)
+  assert.equal(second.research.pending.length,0)
+  assert.equal(second.tasks[0].status,'pending')
+  await writeFile(journal,JSON.stringify({projects:[{name:'Lab',lines:[{name:'Vision',status:'active',runs:[{id:a.id,result:'Not evaluated'}]}]}]}))
   const response = await api.fetch()
   assert.equal(response.status,200)
   assert.equal(response.headers.get('cache-control'),'no-store')
@@ -75,6 +208,15 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(data.hosts[0].name,'Local workstation')
   assert.equal(data.hosts[0].cards[0].name,'Demo')
   assert.equal(data.tasks.length,1)
+  assert.equal(data.research.projects[0].lines[0].runs[0].id,data.tasks[0].id)
+  assert.equal(data.research.projects[0].lines[0].runs.length,1)
+  assert.equal(data.research.projects[0].lines[0].runs[0].result,'Not evaluated')
+  assert.equal(data.research.projects[0].lines[0].runs[0].evidence.length,1)
+  await writeFile(journal,'{')
+  assert.equal((await scan()).status,503)
+  const malformed=await (await api.fetch()).json()
+  assert.equal(malformed.research.error,true)
+  assert.equal(malformed.tasks.length,1)
   await call('a','update',{id:a.id,status:'queued'})
   assert.equal((await call('a','check',{id:a.id})).clear,true)
   assert.ok((await call('a','reserve',{id:a.id})).until > Date.now()/1000)

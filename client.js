@@ -1,6 +1,6 @@
 window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   const R = require('react'), h = R.createElement, id = 'dsh-gpu-lab'
-  const tabs = ['overview','running','queue','submissions','chart','alerts']
+  const tabs = ['overview','running','queue','submissions','chart','alerts','agents','research']
   const messages = {
     training:['训练','Training'],evaluation:['评测','Evaluation'],inference:['推理','Inference'],compute:['计算任务','Compute job'],process:['进程','Process'],
     title:['GPU 实验中心','GPU Lab'], overview:['算力总览','Overview'], running:['运行任务','Running'], queue:['实验队列','Queue'], chart:['甘特排期','Timeline'], alerts:['异常中心','Alerts'],
@@ -22,15 +22,21 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
   .gpuLab button{cursor:pointer;border:1px solid var(--edge);padding:5px 10px;color:inherit;font:inherit;background:none;border-radius:9px}.gpuLab button:disabled{opacity:.55}.gpuLab button:hover,.gpuLab .tile{background:var(--wash)}.gpuLab nav{border-bottom:1px solid var(--edge);margin:18px 0;gap:16px}.gpuLab nav button{border:none;color:var(--muted);border-bottom:2px solid transparent;border-radius:0;padding:8px 2px}.gpuLab button[aria-pressed=true]{color:var(--blue);border-color:currentColor;font-weight:620}
   .gpuLab section{margin:12px 0;padding:16px;border:1px solid var(--edge);border-radius:16px}.gpuLab .grid,.gpuLab .stats{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(min(134px,100%),1fr));margin-top:12px}.gpuLab .stats{grid-template-columns:repeat(4,minmax(0,1fr))}.gpuLab .tile{padding:11px;border-radius:11px;min-width:0}.gpuLab strong{display:block;font-size:22px;letter-spacing:-.6px}.gpuLab .tag{background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--blue);padding:2px 8px;border-radius:7px;font-size:12px}
   .gpuLab .track{height:6px;border-radius:6px;overflow:hidden;background:var(--wash);margin:7px 0;display:flex}.gpuLab .track i{background:var(--blue);border-radius:6px}.gpuLab .violet i{background:var(--purple)}.gpuLab .row{padding:10px 0;border-bottom:1px solid var(--edge)}.gpuLab .row:last-child{border:0}.gpuLab .notice{border-inline-start:3px solid var(--purple);padding:9px 13px;background:var(--wash);margin:10px 0}.gpuLab .demo{border-color:#cb8621;font-weight:650}.gpuLab .axis{height:16px;background:repeating-linear-gradient(to right,var(--edge) 0 1px,transparent 1px 25%),var(--wash)}.gpuLab progress{width:100%;accent-color:var(--blue)}@container(max-width:600px){.gpuLab .stats{grid-template-columns:repeat(2,1fr)}.gpuLab nav{gap:8px}.gpuLab section{padding:10px}}`
-  function demoSnapshot() {
+  function demoSnapshot(l) {
     const at = Math.floor(Date.now()/1000)
     const card = (i,util,used,temp) => ({i,util,used,total:24576,temp,pids:util?[900+i]:[]})
-    const job = {name:'train.py',summary:'Vision • demo',parent:890,gpus:[0,1],pids:[900,901],step:3600,total:6000,loss:0.318,started_at:at-5400,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
-    return {at,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
+    const job = {name:'train.py',summary:'Vision • demo',plan_id:'demo-0',parent:890,gpus:[0,1],pids:[900,901],step:3600,saved:3500,total:6000,loss:0.318,started_at:at-5400,eta:at+3600,speed:1.5,log:'/demo/vision.log'}
+    const research={projects:[{name:l('exampleVision'),updated:at,lines:[{
+      name:l('exampleAugment'),status:'active',stage:l('exampleTraining'),question:l('exampleQuestion'),summary:l('exampleFinding'),
+      next:[l('exampleNext')],source:'demo/protocol.md',runs:[
+        {id:'demo-0',name:l('examplePilot'),result:l('exampleResult'),date:'2026-01-12',source:'demo/pilot.md'},
+        {id:'demo-0',name:l('exampleTraining')},{id:'demo-1',name:l('exampleValidation')}]}
+    ]},{name:l('exampleAudio'),lines:[{name:l('exampleNoise'),status:'planned',next:[l('exampleSplit')],runs:[]}]}]}
+    return {at,research,hosts:[{vm:'local',host:'demo-01',cards:[card(0,92,19500,68),card(1,95,19900,71)],jobs:[job]},
       {vm:'node2',host:'demo-02',cards:[card(0,0,0,31),card(1,0,0,33),card(2,0,0,32)],jobs:[]}],tasks:[
-      {id:'demo-0',name:'Training • demo',vm:'local',gpus:[0,1],status:'running',session:'demo',created:at-5500,start:at-5400,minutes:150},
-      {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo',created:at-900,start:at+3600,minutes:45},
-      {id:'demo-2',name:'Ablation • demo',vm:'node2',gpus:[0],status:'pending',session:'demo',created:at-120,depends:['demo-1'],start:at+6300,minutes:90}]}
+      {id:'demo-0',name:'Training • demo',vm:'local',gpus:[0,1],status:'running',session:'demo',sessionTitle:l('exampleVision'),created:at-5500,start:at-5400,minutes:150},
+      {id:'demo-1',name:'Validation • demo',vm:'local',gpus:[0,1],status:'queued',session:'demo-eval',created:at-900,start:at+3600,minutes:45},
+      {id:'demo-2',name:'Ablation • demo',vm:'node2',gpus:[0],status:'pending',session:'demo-other',created:at-120,depends:['demo-1'],start:at+6300,minutes:90}]}
   }
   const div=(className,...children)=>h('div',{className},...children), line=(...x)=>div('line',...x)
   const el=type=>(...x)=>h(type,null,...x), small=el('small'), bold=el('b'), title=el('h2'), section=el('section')
@@ -47,6 +53,46 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     const t=ctx.locale.bind('dshGpuLab')
     // Display preferences are local to the browser, never part of the shared GPU queue.
     const labels = {
+      research:['科研主线','Research'],project:['项目','Project'],notesUpdated:['记录更新','Notes updated'],
+      researchEmpty:['暂无科研主线。点击智能同步，从已有实验记录开始。','No lines yet. Sync existing experiment records to get started.'],
+      syncNow:['智能同步','Smart sync'],syncBusy:['同步中…','Syncing…'],syncOk:['已同步','Synced'],syncAssigned:['已归入主线','Assigned to line'],
+      syncProgress:['进度','Progress'],syncProposal:['方案','Plan'],syncUpcoming:['下一步','Next step'],
+      syncHint:['同步已登记的实验与日志证据。无法确定归属的计划由你确认，不会启动训练。','Sync registered experiments and log evidence. Review unmatched plans below. No training is started.'],
+      syncDemo:['示例模式不写入真实记录。','Sync is disabled in demo mode.'],syncFail:['同步失败，请检查记录和服务后重试。','Sync failed. Check the journal and service, then retry.'],
+      syncChanged:['记录已变化，请重新同步后确认。','Records changed. Sync again before assigning.'],syncInvalid:['请检查项目和主线名称，重新同步后重试。','Check the project and line names and sync again.'],
+      syncMissing:['未找到记录，请检查实验记录配置。','Records not found. Check the journal settings.'],syncScanned:['扫描','Scanned'],syncReused:['复用','Reused'],syncSkipped:['跳过','Skipped'],syncLinked:['关联','Linked'],
+      syncPending:['待确认 · 所有项目','Review · all projects'],syncEvidence:['日志证据','Log evidence'],syncNext:['日志中的后续计划 · 待核实','Next steps from logs · unverified'],
+      syncReview:['选择归属','Assign'],syncProject:['归入项目','Destination project'],syncLine:['归入主线','Destination line'],syncNewProject:['新建项目','New project'],syncNewLine:['新建主线','New line'],
+      syncConfirm:['确认归入','Confirm assignment'],syncClose:['取消归入','Cancel assignment'],syncChoose:['请选择','Choose…'],
+      researchError:['科研记录读取失败，请检查配置和文件格式。','Could not read the research records. Check the configuration and file format.'],
+      researchScope:['每项计划只登记一次，多阶段合并记录。阶段记录不代表最终结果。','Link each plan once and combine stage notes. Notes do not imply a final result.'],
+      lineCount:['主线','Lines'],planCount:['关联计划','Linked plans'],liveCount:['实测运行计划','Observed running plans'],recordedCount:['有阶段记录','With findings or notes'],
+      noLines:['此项目尚无主线记录。','No lines recorded for this project.'],noRuns:['尚未记录实验阶段。','No experiment stages recorded.'],
+      liveSample:['运行采样','Live sample'],oldSample:['上次采样 · 可能已过期','Previous sample · may be stale'],noLive:['本次采样未匹配到运行任务，不代表实验已结束。','No matching job in this sample. This does not mean the experiment has ended.'],
+      researchSaved:['已保存步数','Saved step'],researchChat:['来源对话','Conversation'],notRegistered:['无匹配登记','No matching registration'],
+      lineActive:['研究中','Active'],linePaused:['暂停','Paused'],linePlanned:['计划中','Planned'],lineDone:['已完成','Completed'],
+      stage:['阶段','Stage'],finding:['当前判断','Current assessment'],noFinding:['暂无判断','No assessment recorded'],
+      nextSteps:['下一步方案','Next steps'],noNext:['尚未记录下一步方案','No next steps recorded'],
+      latestRecord:['最近带编号的日志','Last tagged log entry'],researchLog:['运行日志','Run log'],currentStep:['当前步数','Current step'],
+      records:['实验阶段与结果','Stages & results'],recordSource:['来源','Source'],result:['结果','Result'],noResult:['尚无结果记录','No result recorded'],
+      exampleVision:['图像识别','Image recognition'],exampleAudio:['语音识别','Speech recognition'],exampleAugment:['数据增强','Data augmentation'],
+      exampleNoise:['噪声鲁棒性','Noise robustness'],exampleSplit:['冻结测试集并检查样本重叠。','Freeze the test split and check for overlap.'],
+      exampleQuestion:['随机裁剪能否提升小目标的召回率？','Does random cropping improve recall on small objects?'],
+      exampleFinding:['小规模试跑可正常收敛，尚不能判断对召回率的影响。','The pilot converged, but the effect on recall remains unknown.'],
+      exampleNext:['在同一验证集上比较两组的小目标召回率。','Compare small-object recall on the same validation set.'],
+      examplePilot:['小规模试跑','Pilot'],exampleTraining:['正式训练','Full training'],exampleValidation:['配对评测','Paired evaluation'],exampleResult:['200 步内损失下降。','Loss decreased over 200 steps.'],
+      modelUsed:['最近调用','Last used'],modelSelected:['已选模型','Selected model'],modelUnknown:['模型未知','Model unknown'],
+      untitledChat:['未命名对话','Untitled conversation'],unnamedAgent:['未命名子智能体','Unnamed subagent'],
+      agents:['子智能体','Subagents'],agentSession:['对话','Conversation'],agentRoot:['主智能体','Lead agent'],agentParent:['上级','Parent'],
+      agentSample:['会话采样','Session snapshot'],agentIdle:['空闲','Inactive'],agentUnknown:['未知','Unknown'],agentOther:['其他状态','Other states'],
+      agentCorrupt:['数据损坏','Corrupt'],agentUnsupported:['不支持','Unsupported'],agentUnavailable:['不可用','Unavailable'],
+      agentInfo:['空闲只表示当前没有执行中的回合，不代表任务已完成。仅显示由该会话 ID 登记的实验。','Inactive means no turn is running, not that the task is complete. Only experiments registered by the exact session ID appear here.'],
+      agentNone:['暂无可查看的根会话。','No root sessions available.'],agentNoChildren:['此会话暂无子智能体。','No subagents for this session.'],
+      agentError:['无法读取会话树，请刷新重试。','Could not load the session tree. Refresh to retry.'],agentLoading:['正在读取会话树…','Loading session tree…'],
+      agentPlansMissing:['实验快照不可用，暂不显示关联实验。','Experiment snapshot unavailable. Linked experiments are hidden.'],
+      agentRetry:['重试','Retry'],agentPartial:['会话或节点较多，仅返回部分结果。计数只包含本次采样的子智能体。','Some sessions or nodes are omitted. Counts cover sampled subagents only.'],agentReset:['重新选择根会话','Reset root session'],
+      agentRunningOnly:['仅看运行中','Running only'],agentAncestors:['保留上级路径，统计为筛选前的采样总数。','Parent paths are retained. Counts reflect the sample before filtering.'],agentNoRunning:['本次采样未发现运行中的子智能体。','No running subagents in this sample.'],
+      agentDemoRun:['训练与评测示例','Training and evaluation demo'],agentDemoOther:['消融实验示例','Ablation demo'],agentDemoReview:['核对验证集划分','Review the validation split'],
       sshImport:['从 SSH 配置导入','Import from SSH config'],sshList:['刷新别名','Refresh aliases'],sshTest:['测试所选连接','Test selected connections'],
       sshDuplicate:['主机名重复，请核对别名是否指向同一台机器，避免重复统计。','Repeated hostname. Check whether aliases refer to the same machine before saving.'],sshReview:['查看新增节点','Review new nodes'],
       sshGuide:['仅列出 DSH 主机上的 SSH 别名。勾选信任的节点后点击测试，每次最多 8 台。仅将测试成功的所选节点加入草稿，不会自动保存。','Listing aliases on the DSH host does not connect. Select up to 8 trusted nodes and test them. Only selected, successful nodes can be added to the draft. Nothing is saved automatically.'],
@@ -80,14 +126,15 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       queued:['已排队','Queued'],pending:['待确认','Pending'],done:['已完成','Completed'],cancelled:['已取消','Cancelled'],empty:['暂无提交记录','No submissions yet']
     }
     ctx.locale.register('gpuLabDisplay',{zh:Object.fromEntries(Object.entries(labels).map(([k,p])=>[k,p[0]])),en:Object.fromEntries(Object.entries(labels).map(([k,p])=>[k,p[1]]))})
-    const l=ctx.locale.bind('gpuLabDisplay'), caption=k=>['overview','submissions'].includes(k)?l(k):t(k)
-    const storageKey=id+'.display.v1', kind='dsh-gpu-lab', defaults={position:'main',visible:tabs,active:'overview',auto:true,seconds:15}
+    const l=ctx.locale.bind('gpuLabDisplay'), caption=k=>['overview','submissions','agents','research'].includes(k)?l(k):t(k)
+    const storageKey=id+'.display.v1', kind='dsh-gpu-lab', defaults={sectionsVersion:3,position:'main',visible:tabs,active:'overview',auto:true,seconds:15}
     const validSeconds=n=>Number.isInteger(n)&&n>=5&&n<=3600
     let prefs=defaults, available=true, fallback=false, demoMemory=null
     function normalize(value) {
       const list=tabs.filter(k=>Array.isArray(value?.visible)&&value.visible.includes(k))
-      const visible=list.length?list:tabs
-      return {visible,position:value?.position==='right'?'right':'main',active:visible.includes(value?.active)?value.active:visible[0],auto:value?.auto!==false,seconds:validSeconds(value?.seconds)?value.seconds:defaults.seconds}
+      const wasAll=(value?.sectionsVersion??1)<3&&tabs.every(k=>k==='research'||(!value?.sectionsVersion&&k==='agents')||list.includes(k))
+      const visible=list.length&&!wasAll?list:tabs
+      return {sectionsVersion:3,visible,position:value?.position==='right'?'right':'main',active:visible.includes(value?.active)?value.active:visible[0],auto:value?.auto!==false,seconds:validSeconds(value?.seconds)?value.seconds:defaults.seconds}
     }
     try { prefs=normalize(JSON.parse(window.localStorage.getItem(storageKey))) } catch { available=false }
     const listeners=new Set()
@@ -277,10 +324,247 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         failure&&h('div',{className:'notice',role:'alert'},failure),
         line(h('small',{role:'status'},working?l('nodeBusy'):dirty?l('dirtyNodes'):notice),div('actions',control('nodeReload',()=>request()),base&&control('nodeSave',()=>request(true),!dirty))))
     }
+    function Research({research,tasks=[],jobs=[],at,nodeLabel,time,stale=false,demo=false,onSynced}) {
+      const [selected,choose]=R.useState('')
+      const [feedback,notify]=R.useState(''),[draft,edit]=R.useState(null)
+      const projects=Array.isArray(research?.projects)?research.projects:[]
+      const project=projects.find(x=>x.name===selected)||projects[0]
+      const warning=(research?.error||research?.sync?.error)&&h('div',{className:'notice',role:'alert'},l('researchError'))
+      const lines=project?.lines||[],runs=lines.flatMap(x=>x.runs||[])
+      const ids=new Set(runs.map(r=>r.id).filter(id=>typeof id==='string'&&id.trim()))
+      const registered=new Map(tasks.filter(x=>ids.has(x.id)).map(x=>[x.id,x]))
+      const live=new Map(),results=new Set(),activities=new Map()
+      for(const job of jobs)if(ids.has(job.plan_id)) {
+        if(!live.has(job.plan_id))live.set(job.plan_id,[])
+        live.get(job.plan_id).push(job)
+      }
+      for(const r of runs)if(ids.has(r.id)) {
+        if(r.result?.trim())results.add(r.id)
+        if(r.activity?.text)activities.set(r.id,r.activity)
+      }
+      const place=x=>[x.vm&&nodeLabel(x.vm),x.gpus?.length&&'GPU '+x.gpus.join(', ')].filter(Boolean).join(' · ')
+      const source=text=>text&&div('rs-source',small(l('recordSource')+' · '+text))
+      const recordedAt=value=>typeof value==='number'?time(value):value
+      const pending=research?.pending||[],sync=research?.sync,busy=feedback==='syncBusy'
+      async function submit(body) {
+        if(demo||busy||!onSynced)return
+        notify('syncBusy')
+        try {
+          const response=await fetch(nodeUrl.replace(/\/nodes$/,'/research-sync'),{method:'POST',
+            headers:{'Content-Type':'application/json','x-gpu-lab':'research'},body:JSON.stringify(body)})
+          if(!response.ok){notify(({409:'syncChanged',400:'syncInvalid',404:'syncMissing'})[response.status]||'syncFail');return}
+          const result=await response.json()
+          if(!Array.isArray(result?.research?.projects)||!Array.isArray(result.tasks)||!result.research.sync)throw Error()
+          onSynced({research:result.research,tasks:result.tasks})
+          if(body.id)choose(body.project)
+          edit(null);notify(body.id?'syncAssigned':'syncOk')
+        }catch{notify('syncFail')}
+      }
+      function evidence(rows) {
+        return rows?.length?h('details',null,h('summary',null,l('syncEvidence')+' · '+rows.length),
+          ...rows.map((entry,i)=>h('div',{key:i,className:'rs-stage'},small([recordedAt(entry.date),l(({result:'result',progress:'syncProgress',plan:'syncProposal',next:'syncUpcoming'})[entry.kind]||'syncEvidence')].filter(Boolean).join(' · ')),div('',entry.text),source(entry.source)))):null
+      }
+      const control=(key,fn,disabled=false)=>h('button',{type:'button',disabled:demo||busy||disabled,onClick:fn},l(key))
+      function assignment(row) {
+        const current=draft?.id===row.id
+        const start=()=>{notify('');edit({id:row.id,revision:sync?.revision,project:project?.name||'',line:'',newProject:!project,newLine:!project?.lines?.length})}
+        const to=projects.find(p=>p.name===draft?.project)
+        function field(isProject) {
+          const key=isProject?'project':'line',flag=isProject?'newProject':'newLine'
+          const options=isProject?projects:to?.lines||[]
+          const label=l(isProject?'syncProject':'syncLine'),add=l(isProject?'syncNewProject':'syncNewLine')
+          const update=(value,create)=>edit({...draft,[key]:value,[flag]:create,...(isProject?{line:'',newLine:create||!projects.find(p=>p.name===value)?.lines.length}:{})})
+          return h('label',null,label,' ',h('select',{'aria-label':label,disabled:busy,value:draft[flag]?'new':draft[key]?'existing:'+draft[key]:'',onChange:e=>{
+            const v=e.target.value;update(v==='new'?'':v.slice(9),v==='new')
+          }},h('option',{value:'',disabled:true},l('syncChoose')),...options.map(o=>h('option',{key:o.name,value:'existing:'+o.name},o.name)),h('option',{value:'new'},add)),
+          draft[flag]&&h('input',{'aria-label':add,placeholder:add,maxLength:100,disabled:busy,value:draft[key],onChange:e=>update(e.target.value,true)}))
+        }
+        return h('div',{key:row.id,className:'row'},line(bold(row.name),small('ID '+row.id)),evidence(row.evidence),
+          !current?control('syncReview',start,sync?.revision==null):div('rs-editor',field(true),field(false),
+            draft.revision!==sync?.revision&&small(l('syncChanged')),
+            line(control('syncClose',()=>edit(null)),control('syncConfirm',()=>submit({id:row.id,revision:draft.revision,project:draft.project.trim(),line:draft.line.trim()}),
+              !draft.project.trim()||!draft.line.trim()||draft.revision!==sync?.revision))))
+      }
+      const tools=h('section',null,line(title(l('research')),control(busy?'syncBusy':'syncNow',()=>submit({}))),
+        small(l(demo?'syncDemo':'syncHint')),
+        feedback&&h('div',{role:['syncOk','syncBusy','syncAssigned'].includes(feedback)?'status':'alert'},l(feedback)),
+        !!sync?.at&&line(small(time(sync.at)),...['Scanned','Reused','Skipped','Linked'].map(k=>small(l('sync'+k)+' '+(sync[k.toLowerCase()]??'—')))),
+        pending.length?h('details',null,h('summary',null,l('syncPending')+' · '+pending.length),...pending.map(assignment)):null)
+      const status=new Map([['active','lineActive'],['paused','linePaused'],['planned','linePlanned'],['done','lineDone']])
+      const metrics=[['lineCount',lines.length],['planCount',ids.size],['liveCount',live.size],['recordedCount',results.size]]
+      function sample(matched) {
+        return div('',
+          ...matched.map((job,i)=>h('div',{className:'rs-sample',key:i},
+            line(bold(job.summary||place(job)),small('ETA '+(job.eta?time(job.eta):'—'))),
+            line(l('currentStep')+' '+(job.step??'—')+' / '+(job.total??'—'),l('researchSaved')+' '+(job.saved??'—'),'Loss '+(job.loss??'—')),
+            Number.isFinite(job.saved)&&job.total>0&&h('progress',{value:job.saved,max:job.total,'aria-label':l('researchSaved')}),
+            job.log&&job.log!=='log'&&div('rs-source',small(l('researchLog')+' · '+job.log)))))
+      }
+      function plan(id,stages,i) {
+        const task=registered.get(id),activity=activities.get(id)
+        return h('div',{key:i,className:'row'},id&&line(bold(task?.name||'ID '+id),
+          tag(l(live.has(id)?'running':task?.status||'notRegistered'))),
+          task&&small(['ID '+id,place(task),l('researchChat')+' · '+(task.sessionTitle||l('untitledChat'))].join(' · ')),
+          live.has(id)&&sample(live.get(id)),
+          ...stages.map((r,k)=>h('div',{key:k,className:'rs-stage'},
+            (r.name||r.date)&&line(bold(r.name||l('stage')),small(recordedAt(r.date))),
+            r.result?.trim()?div('',l('result')+' · '+r.result):small(l('noResult')),source(r.source),evidence(r.evidence))),
+          activity&&div('rs-activity',bold(l('latestRecord')),div('',activity.text),source(activity.source)))
+      }
+      function card(item,index) {
+        // A single plan may be cited by several stages. Keep each outcome, but group telemetry by plan.
+        const groups=new Map(),steps=(item.next||[]).filter(Boolean)
+        for(const r of item.runs||[]) {
+          const key=ids.has(r.id)?r.id:r
+          if(!groups.has(key))groups.set(key,[])
+          groups.get(key).push(r)
+        }
+        const linked=[...groups.keys()].filter(id=>live.has(id)).length
+        return h('section',{key:JSON.stringify([project.name,item.name,index]),className:'rs-line'},
+          line(h('h3',null,item.name),status.has(item.status)&&tag(l(status.get(item.status)))),
+          item.question&&div('rs-question',item.question),
+          line(item.stage&&small(l('stage')+' · '+item.stage),linked>0&&tag(l('liveCount')+' · '+linked)),
+          ...[...groups].flatMap(([id,stages])=>(live.get(id)||[]).map((job,j)=>h('div',{key:id+':'+j,className:'rs-sample'},
+            line(bold(stages[0].name||registered.get(id)?.name||job.summary),small(place(job))),
+            line(small(l('researchSaved')+' '+(job.saved??'—')+' / '+(job.total??'—')),small('ETA '+(job.eta?time(job.eta):'—')))))),
+          div('rs-notes',div('',small(l('finding')),div('',item.summary||l('noFinding'))),
+            div('rs-next',small(l('nextSteps')),steps.length?h('ol',null,...steps.map((s,i)=>h('li',{key:i},s))):div('',l('noNext')))),
+          item.autoNext?.length?div('rs-activity',small(l('syncNext')),h('ol',null,...item.autoNext.map((s,i)=>h('li',{key:i},s)))):null,
+          source(item.source),
+          groups.size?h('details',null,h('summary',null,l('records')+' · '+item.runs.length),
+            ...[...groups].reverse().sort(([a],[b])=>Number(live.has(b))-Number(live.has(a))).map(([id,stages])=>plan(typeof id==='string'?id:null,stages,typeof id==='string'?id:stages[0].name))):small(l('noRuns')))
+      }
+      const style=h('style',null,`
+        .gpu-research{overflow-wrap:anywhere}.gpu-research .rs-editor,.gpu-research .rs-editor label{display:grid;gap:6px;min-width:0;margin-block:5px}
+        .gpu-research select,.gpu-research input{box-sizing:border-box;min-width:0;max-width:100%;padding:6px;border-radius:8px;color:inherit;font:inherit;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l3)}
+        .gpu-research h3{margin:0;font-size:15px}.gpu-research .rs-question{margin:6px 0}
+        .gpu-research .rs-notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:12px;margin-block:12px}
+        .gpu-research .rs-notes>div,.gpu-research .rs-activity{white-space:pre-wrap;background:var(--wash);padding:10px 12px;border-radius:8px}
+        .gpu-research .rs-next{border-inline-start:3px solid var(--dsw-alias-link)}.gpu-research ol{padding-inline-start:1.5em;margin:0}
+        .gpu-research .rs-sample,.gpu-research .rs-stage{margin-block:7px;padding-inline-start:10px;border-inline-start:2px solid var(--dsw-alias-border-l3)}
+        .gpu-research .rs-source{overflow-wrap:anywhere;user-select:text}.gpu-research summary{font-weight:600}
+      `)
+      if(!project)return div('gpu-research',style,tools,warning||(!pending.length&&small(l('researchEmpty'))))
+      return div('gpu-research',style,tools,warning,
+        line(h('label',null,l('project')+' ',h('select',{value:project.name,onChange:e=>choose(e.target.value)},
+          ...projects.map(p=>h('option',{key:p.name,value:p.name},p.name)))),
+          project.updated&&small(l('notesUpdated')+' · '+recordedAt(project.updated))),
+        div('stats',...metrics.map(([k,n])=>h('div',{className:'tile',key:k},small(l(k)),h('strong',null,n)))),
+        small(l('researchScope')),
+        line(bold(l(stale?'oldSample':'liveSample')),small(time(at))),!live.size&&small(l('noLive')),
+        !lines.length&&small(l('noLines')),...lines.map(card))
+    }
     function submissions(tasks,time,nodeLabel) {
       return [title(l('submissions')+' · '+tasks.length),small(l('registered')),!tasks.length&&div('row',l('empty')),
         ...[...tasks].sort((a,b)=>(b.created||0)-(a.created||0)).map(x=>h('section',{key:x.id},line(bold(x.name),tag(l(x.status))),
-          line(time(x.created),small(nodeLabel(x.vm)+' · GPU '+x.gpus.join(', '))),small('ID '+x.id+' · '+(x.session||'—'))))]
+          line(time(x.created),small(nodeLabel(x.vm)+' · GPU '+x.gpus.join(', '))),small('ID '+x.id+' · '+(x.sessionTitle||l('untitledChat')))))]
+    }
+    let treeSelection=null, treeRunningOnly=false
+    function useAgentTree({active,auto,seconds,tick,tasks,nodeLabel,time,demo=false,planError=false}) {
+      const [selection,choose]=R.useState(treeSelection),[example,pickExample]=R.useState('demo-root')
+      const [runningOnly,setRunningOnly]=R.useState(treeRunningOnly)
+      const [sample,setSample]=R.useState(null),[phase,setPhase]=R.useState('loading')
+      const interval=auto?seconds:0
+      R.useEffect(()=>{
+        if(!active||demo) {setSample(null);setPhase('loading');return}
+        let stopped=false,timer,controller,selected=selection?.id||sample?.rootId||''
+        async function load() {
+          controller=new AbortController()
+          const timeout=setTimeout(()=>controller.abort(),20000)
+          setPhase('loading')
+          try {
+            const url=nodeUrl.replace(/\/nodes$/,'/agents')+(selected?'?root='+encodeURIComponent(selected):'')
+            const response=await fetch(url,{signal:controller.signal,cache:'no-store'})
+            if(!response.ok)throw Error()
+            const next=await response.json()
+            if(stopped||controller.signal.aborted)throw Error()
+            if(!Array.isArray(next?.roots)||!Array.isArray(next.rows)||!Number.isFinite(next.at)||
+              (selected&&next.rootId!==selected)||(next.roots.length&&!next.roots.some(x=>x.id===next.rootId)))throw Error()
+            selected=next.rootId||''
+            setSample(next);setPhase('ready')
+          } catch {if(!stopped)setPhase('error')}
+          finally {clearTimeout(timeout);if(!stopped&&interval)timer=setTimeout(load,interval*1000)}
+        }
+        load()
+        return ()=>{stopped=true;clearTimeout(timer);controller?.abort()}
+      },[active,selection,interval,tick,!!demo])
+      if(!active)return null
+      const snapshot=demo?{at:demo.at,rootId:example,roots:[{id:'demo-root',name:l('agentDemoRun')},{id:'demo-other',name:l('agentDemoOther')}],
+        rows:example==='demo-root'?[
+          {id:'demo',name:'train',description:l('agentDemoRun'),parentId:'demo-root',depth:1,status:'inactive'},
+          {id:'demo-eval',name:'train/eval',llm:{model:'Example-Model',provider:'demo',source:'lastUsed'},description:l('agentDemoReview'),parentId:'demo',depth:2,status:'running'},
+          {id:'demo-prep',name:'prepare',parentId:'demo-root',depth:1,status:'inactive'}]:[]}:sample
+      const {roots=[],rootId,at,truncated=false}=snapshot||{}
+      const modelLine=llm=>llm?.model?div('agent-model',small(l(llm.source==='lastUsed'?'modelUsed':'modelSelected')),bold(llm.model),llm.provider&&small(llm.provider)):div('agent-model',small(l('modelUnknown')))
+      const lead=snapshot?.rows.find(row=>row.id===rootId)
+      const rows=snapshot?.rows.filter(row=>row.id!==rootId)||[]
+      const failed=!demo&&phase==='error',loading=!demo&&phase==='loading'
+      const plans=new Map()
+      if(!planError)for(const task of tasks) {
+        if(!task.session)continue
+        if(!plans.has(task.session))plans.set(task.session,[])
+        plans.get(task.session).push(task)
+      }
+      const registrations=id=>(plans.get(id)||[]).map(x=>h('div',{key:x.id,className:'agent-plan'},
+        line(bold(x.name),tag(l(x.status))),small(nodeLabel(x.vm)+' · GPU '+x.gpus.join(', ')+' · ID '+x.id)))
+      const stateLabels=new Map([['running','running'],['inactive','agentIdle'],['corrupt','agentCorrupt'],['unsupported','agentUnsupported'],['unavailable','agentUnavailable']])
+      const running=rows.filter(x=>x.status==='running').length,idle=rows.filter(x=>x.status==='inactive').length
+      const names=new Map(), groups=new Map()
+      for(const item of roots) {
+        const title=item.name&&item.name!==item.id?item.name:l('untitledChat')
+        if(!groups.has(title))groups.set(title,[])
+        groups.get(title).push(item.id)
+      }
+      for(const [title,ids] of groups)ids.sort().forEach((id,i)=>names.set(id,ids.length===1?title:`${title} (${i+1})`))
+      rows.forEach((row,i)=>names.set(row.id,row.name&&row.name!==row.id?row.name:l('unnamedAgent')+' '+(i+1)))
+      const children=new Map(),byId=new Map(rows.map(row=>[row.id,row])),paths=new Set()
+      for(const row of rows) {
+        if(runningOnly&&row.status==='running') {
+          let node=row
+          while(node&&!paths.has(node.id)) {paths.add(node.id);node=byId.get(node.parentId)}
+        }
+        if(!children.has(row.parentId))children.set(row.parentId,[])
+        children.get(row.parentId).push(row)
+      }
+      // Traversal keeps each branch together even if the service returns breadth-first rows.
+      const stack=[...rows].reverse().concat([...(children.get(rootId)||[])].reverse()),ordered=[],seen=new Set()
+      while(stack.length) {
+        const row=stack.pop()
+        if(seen.has(row.id))continue
+        seen.add(row.id)
+        if(!runningOnly||paths.has(row.id))ordered.push(row)
+        stack.push(...[...(children.get(row.id)||[])].reverse())
+      }
+      const change=id=>{
+        if(demo){pickExample(id);return}
+        setSample(id?{roots,rootId:id,rows:[]}:null);treeSelection=id?{id}:null;choose({id});setPhase('loading')
+      }
+      return div('gpu-agents',h('style',null,`
+        .gpu-agents select{display:block;margin-block:6px;width:100%;font:inherit;color:inherit;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l3);border-radius:8px;padding:8px}
+        .gpu-agents .agent-item{padding:10px 12px;margin-top:10px;border-inline-start:2px solid var(--dsw-alias-border-l3);overflow-wrap:anywhere}
+        .gpu-agents .agent-item[data-state=running]{border-color:var(--dsw-alias-link)}
+        .gpu-agents .agent-item[data-state=inactive]>.line>.tag{color:var(--muted);background:var(--wash)}
+        .gpu-agents .agent-model{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-block:4px;overflow-wrap:anywhere}.gpu-agents .agent-model b{color:var(--dsw-alias-link)}
+        .gpu-agents .agent-plan{padding:7px 9px;margin-top:6px;background:var(--wash);border-radius:8px}
+      `),line(title(l('agents')),at&&!failed?small(l('agentSample')+' · '+time(at)):null),
+        roots.length>0&&h('label',null,l('agentSession'),h('select',{value:rootId,onChange:e=>change(e.target.value)},
+          ...roots.map(s=>h('option',{key:s.id,value:s.id},names.get(s.id))))),
+        loading&&h('small',{role:'status'},l('agentLoading')),
+        failed?h('div',{role:'alert',className:'notice'},line(l('agentError'),h('button',{type:'button',onClick:()=>choose({id:selection?.id||rootId||''})},l('agentRetry')),h('button',{type:'button',onClick:()=>change('')},l('agentReset')))):
+        !roots.length?!loading&&small(l('agentNone')):!at?null:
+        div('',div('stats',...[[l('agents'),rows.length],[l('running'),running],[l('agentIdle'),idle],[l('agentOther'),rows.length-running-idle]]
+          .map(([key,n])=>div('tile',small(key),h('strong',null,n)))),div('notice',l('agentInfo')),
+          truncated&&div('notice',l('agentPartial')),planError&&small(l('agentPlansMissing')),
+          line(h('label',null,h('input',{type:'checkbox',checked:runningOnly,onChange:e=>{setRunningOnly(e.target.checked);if(!demo)treeRunningOnly=e.target.checked}}),' ',l('agentRunningOnly')),runningOnly&&small(l('agentAncestors'))),
+          h('section',null,line(bold(l('agentRoot')+' · '+names.get(rootId)),lead&&tag(l(stateLabels.get(lead.status)||'agentUnknown'))),
+            modelLine(lead?.llm),lead?.description&&div('',lead.description),...registrations(rootId),
+            !rows.length&&div('row',l('agentNoChildren')),
+            rows.length>0&&runningOnly&&!running&&div('row',l('agentNoRunning')),
+            ...ordered.map(row=>h('div',{key:row.id,className:'agent-item','data-state':row.status,
+              style:{marginInlineStart:`min(${Math.max(0,row.depth-1)*14}px,18%)`}},
+              line(bold('└ '+names.get(row.id)),tag(l(stateLabels.get(row.status)||'agentUnknown'))),
+              modelLine(row.llm),row.description&&div('',row.description),small(l('agentParent')+' · '+(names.get(row.parentId)||'—')),
+              ...registrations(row.id))))))
     }
     function RightPane({useTabInfo}) {
       const {tab}=useTabInfo()
@@ -291,6 +575,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
     const settingsCSS=`.gpu-prefs{margin-block:12px}.gpu-prefs summary{cursor:pointer;font-weight:600}.gpu-prefs .line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-block:8px}.gpu-prefs label{cursor:pointer;display:flex;align-items:center;gap:6px}.gpu-prefs input{accent-color:var(--dsw-alias-link)}.gpu-prefs button[aria-pressed=true]{border-color:currentColor;color:var(--dsw-alias-link)}.gpu-prefs button:disabled{opacity:.55}`
     function Page({tab}={}) {
       const {visible,page,go,auto,seconds,toggle,settings}=useDisplay(tab)
+      const [synced,showSync]=R.useState(null)
       const [live,setLive]=R.useState(null),[error,setError]=R.useState(''),[busy,setBusy]=R.useState(false)
       const [tick,refresh]=R.useState(0),[demo,updateDemo]=R.useState(demoMemory)
       const setDemo=value=>{demoMemory=value;updateDemo(value)}
@@ -305,7 +590,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
             if(!response.ok) throw Error('HTTP '+response.status)
             const next=await response.json()
             if(!Array.isArray(next?.hosts)) throw Error('GPU Lab')
-            if(!ctl.signal.aborted){setLive(next);setError('')}
+            if(!ctl.signal.aborted){setLive(next);showSync(null);setError('')}
           } catch(e){if(!ctl.signal.aborted)setError(e.message)}
           finally {if(!ctl.signal.aborted){setBusy(false);if(auto) timer=setTimeout(load,seconds*1000)}}
         }
@@ -319,6 +604,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
       const held=(m,c)=>tasks.some(x=>x.vm===m.vm&&x.gpus.includes(c.i)&&x.until>at)
       const alerts=hosts.flatMap(m=>(m.warnings||[]).map(w=>nodeLabel(m.vm)+' · '+w))
       const unknown=t('unknown'), time=x=>x?new Date(x*1000).toLocaleString(undefined,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):unknown
+      const agents=useAgentTree({active:page==='agents',auto,seconds,tick,tasks,nodeLabel,time,demo,planError:!demo&&(!data||!!error)})
       const percent=c=>c.total>0&&c.used!=null?100*c.used/c.total:null
       const place=x=>nodeLabel(x.vm)+' · GPU '+x.gpus.join(', ')
       function jobTitle(j) {
@@ -357,7 +643,7 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
             const list=tasks.filter(x=>x.status===key)
             return section(line(bold(t(key)),tag(list.length)),...list.map(x=>div('row',line(bold(x.name),tag(place(x))),
               div('',t('start')+' '+time(x.start)+' · '+(x.minutes?x.minutes+' '+t('min'):unknown)+(x.until>at?' · '+t('until')+' '+time(x.until):'')),
-              small(t('dep')+' '+((x.depends||[]).join(', ')||'—')+' · ID '+x.id+' · '+t('source')+' '+(x.session||'—')))))
+              small(t('dep')+' '+((x.depends||[]).join(', ')||'—')+' · ID '+x.id+' · '+t('source')+' '+(x.sessionTitle||l('untitledChat'))))))
           })]
       }
       function chart() {
@@ -366,16 +652,16 @@ window.__ModuleLoader__.load({id:'dsh-gpu-lab', factory(require) {
         return [div('notice',t('schedule')),section(line(...[0,.25,.5,.75,1].map(n=>small(time(lo+n*(hi-lo))))),
           ...rows.map(x=>div('row',line(bold(x.name+' · '+place(x)),tag(t(x.kind))),x.start>0&&x.end>x.start&&bar(100*(x.end-x.start)/(hi-lo),'axis '+(x.kind==='running'?'':'violet'),100*(x.start-lo)/(hi-lo)),small(time(x.start)+' → '+time(x.end)))),!rows.length&&small(t('empty')))]
       }
-      const views={overview,running,queue,submissions:()=>submissions(tasks,time,nodeLabel),chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
+      const views={overview,running,queue,submissions:()=>submissions(tasks,time,nodeLabel),research:()=>[h(Research,{key:demo?'demo':'live',research:demo?demo.research:synced?.research??data?.research,tasks:demo?tasks:synced?.tasks??tasks,jobs,at,nodeLabel,time,stale:!demo&&(!data||!!error),demo:!!demo,onSynced:patch=>{showSync(patch);refresh(n=>n+1)}})],chart,alerts:()=>[title(t('alerts')),small(t('thresholds')),...(alerts.length?alerts.map(s=>div('notice',s)):[div('row',t('clear'))])]}
       return div('gpuLab',h('style',null,css+settingsCSS+'@container(max-width:540px){.gpuLab article{padding:12px}.gpuLab h1{font-size:18px}.gpuLab button{padding:4px 7px}}'),h('article',null,
-        h('header',{className:'line'},div('',h('h1',null,t('title')),small(t('stamp')+' · '+time(at))),
-          div('tools',button(t(demo?'live':'demo'),()=>{setDemo(demo?null:demoSnapshot());if(demo)setLive(null)},{'aria-pressed':!!demo}),
+        h('header',{className:'line'},div('',h('h1',null,t('title'),' ',h('span',{style:{fontSize:'12px',fontWeight:500,whiteSpace:'nowrap',opacity:0.8}},'v1.2.0')),small(t('stamp')+' · '+time(at))),
+          div('tools',button(t(demo?'live':'demo'),()=>{setDemo(demo?null:demoSnapshot(l));if(demo)setLive(null)},{'aria-pressed':!!demo}),
             !demo&&button(t(auto?'pause':'resume'),()=>toggle(!auto)),!demo&&button(t(busy?'busy':'refresh'),()=>refresh(tick+1),{disabled:busy}),!tab&&button(t('back'),()=>ctx.layout.selectPanel(null)))),
         settings,fallback&&div('notice',l('unavailable')),
         demo?div('notice demo',t('mock')):!auto&&div('notice',t('paused')),
         !demo&&h(NodeSettings,{hosts,onSaved:()=>refresh(n=>n+1)}),
         visible.length>1?h('nav',null,...visible.map(key=>button(caption(key)+(key==='alerts'?' · '+alerts.length:''),()=>go(key),{'aria-pressed':page===key}))):page==='overview'&&title(caption(page)),
-        !demo&&error&&div('notice',t('error')+' · '+error),!data&&busy&&h('progress',{'aria-label':t('busy')}),...(data?views[page]():[])))
+        !demo&&error&&div('notice',t('error')+' · '+error),!data&&busy&&h('progress',{'aria-label':t('busy')}),...(page==='agents'?[agents]:(page==='research'||data)?views[page]():[])))
     }
     ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:id},Page))
     ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id,order:30,label:()=>t('title')},Icon))
