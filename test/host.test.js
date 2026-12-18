@@ -125,10 +125,16 @@ test('Host plugin: real worker, isolated storage, two sessions and a simulated G
 case "$1" in --query-gpu=*) echo '0,FAKE,Demo,0,8192,0,25';; esac\n`, { mode: 0o700 })
   await writeFile(join(home, 'lslocks'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
   delete process.env.DSH_GPU_LAB_RECORDS
-  let api, nodes, ssh, tool, unload, sync
+  let api, nodes, ssh, tool, unload, sync, origin, title='Original', targetId
   apply({
+    get(key) {return key==='sessionQuery'?{
+      readTitleSnapshots:async ids=>ids.map(sessionId=>({sessionId,status:'fulfilled',value:{title:{title}}})),
+      observeSession:async id=>({header:{id},events:[{seq:0,type:'turn/start',data:{turn:1}},
+        {seq:1,type:'user/message',surfaceOp:'append',data:{id:'prompt',role:'user',source:{kind:'user'},text:'PRIVATE'}},
+        {seq:2,type:'tool/call',data:{turn:1,step:1,name:'gpu_lab',callId:'call-b-update',arguments:JSON.stringify({action:'update',id:targetId})}}]})
+    }:undefined},
     effect(fn) { unload = fn() },
-    connection: { fetch: { register(route) { if(route.path.endsWith('/research-sync')) sync=route; else if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else if(route.path==='/api/dsh-gpu-lab') api = route } } },
+    connection: { fetch: { register(route) { if(route.path.endsWith('/origin'))origin=route; else if(route.path.endsWith('/research-sync')) sync=route; else if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else if(route.path==='/api/dsh-gpu-lab') api = route } } },
     tools: { register(spec) { tool = spec } }
   })
   t.after(unload)
@@ -173,7 +179,7 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal((await readNodes()).hosts[0].name,'Local workstation')
   await assert.rejects(tool.execute({action:'nodes_save'}, {agent:{id:'view'}}),/Unknown/)
   await assert.rejects(tool.execute({action:'query'}, {}), /identity/)
-  const call = async (id, action, args={}) => JSON.parse(await tool.execute({action,...args}, {agent:{id}}))
+  const call = async (id, action, args={}) => JSON.parse(await tool.execute({action,...args}, {agent:{id},callId:`call-${id}-${action}`}))
   const a = await call('a','register',{name:'Demo',vm:'local',gpus:[0],_session:'b'})
   assert.equal(a.session, 'a')
   assert.equal(a.status,'pending')
@@ -200,6 +206,16 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(second.research.sync.reused,1)
   assert.equal(second.research.pending.length,0)
   assert.equal(second.tasks[0].status,'pending')
+  await writeFile(join(records,'benchmark_results_log.md'),'## 2025-07-03 · Flow-GRPO 训练结果\n实验结果：有改善。\n## 2025-07-04 · BEV 备忘\n后续实验仍需验证。\n')
+  const updated=await (await scan()).json()
+  assert.equal(updated.research.sync.historyCount,1)
+  const candidate=updated.research.pending.find(x=>x.historyKey)
+  assert.ok(candidate&&!candidate.id)
+  const pick={historyKey:candidate.historyKey,project:'Lab',line:'Vision',revision:updated.research.sync.revision}
+  const reviewed=await (await scan(pick)).json()
+  assert.equal(reviewed.research.sync.historyCount,2)
+  assert.equal(reviewed.tasks.length,1)
+  assert.equal((await scan(pick)).status,409)
   await writeFile(journal,JSON.stringify({projects:[{name:'Lab',lines:[{name:'Vision',status:'active',runs:[{id:a.id,result:'Not evaluated'}]}]}]}))
   const response = await api.fetch()
   assert.equal(response.status,200)
@@ -217,7 +233,16 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   const malformed=await (await api.fetch()).json()
   assert.equal(malformed.research.error,true)
   assert.equal(malformed.tasks.length,1)
-  await call('a','update',{id:a.id,status:'queued'})
+  targetId=a.id
+  assert.equal(data.tasks[0].sourceTitle,'Original')
+  title='Renamed'
+  await call('b','update',{id:a.id,status:'queued',_callId:'forged'})
+  const current=(await (await api.fetch()).json()).tasks[0]
+  assert.equal(current.sourceSession,'b')
+  assert.equal(current.sourceTitle,'Renamed')
+  const lookup=id=>origin.fetch(new Request('http://localhost'+origin.path+'?plan='+id))
+  assert.equal((await lookup('bad')).status,400)
+  assert.deepEqual(await (await lookup(a.id)).json(),{sessionId:'b',eventId:1,messageId:'prompt'})
   assert.equal((await call('a','check',{id:a.id})).clear,true)
   assert.ok((await call('a','reserve',{id:a.id})).until > Date.now()/1000)
   assert.equal((await call('b','reserve',{id:a.id})).reserved,false)

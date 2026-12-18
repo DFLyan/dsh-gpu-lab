@@ -29,7 +29,8 @@ class Overlay(unittest.TestCase):
         self.tasks = [dict(id=A, name='First', status='done'), dict(id=B, name='Second', status='queued')]
         self.base = dict(projects=[])
         self.scanner = Mock()
-        data = patch.dict(sync.__globals__, _scan=self.scanner)
+        self.history = []
+        data = patch.dict(sync.__globals__, _scan=self.scanner, _scan_history=lambda *_:(self.history, {}, {}))
         data.start()
         self.addCleanup(data.stop)
         self.evidence = {}
@@ -40,6 +41,40 @@ class Overlay(unittest.TestCase):
 
     def assign(self, view, key=A):
         return self.run_sync(id=key, project='Manual', line='Picked', revision=view['sync']['revision'])
+
+    def test_history_only_no_plan_and_no_overwrite(self):
+        self.tasks=[]
+        entry=dict(topic='Vision', name='Pilot', date='2026-01-01', source='WORKLOG.md:12',
+                   text='Test score', kind='result', strong=True)
+        self.history.extend([entry,entry])
+        first=self.run_sync()
+        self.assertEqual(first['sync']['linked'],0)
+        self.assertEqual(first['sync']['historyCount'],1)
+        line=first['projects'][0]['lines'][0]
+        self.assertEqual((line['status'],line['runs']),('historical',[]))
+        self.assertEqual(load(self.base,self.path),first)
+        self.assertEqual(first['projects'],self.run_sync()['projects'])
+        self.base={'projects':[{'name':'Study','lines':[dict(name='Vision',status='paused',summary='Curated',runs=[])]}]}
+        merged=self.run_sync()['projects'][0]['lines'][0]
+        self.assertEqual((merged['status'],merged['summary']),('paused','Curated'))
+        self.assertEqual(len(merged['history']),1)
+        self.assertNotIn('history',self.base['projects'][0]['lines'][0])
+
+    def test_history_review_and_identity(self):
+        self.history.append(dict(topic='Vision', name='Observation', date='',source='reports/a.md:2',
+                                 text='Observed',kind='progress',strong=False))
+        view=self.run_sync()
+        row=view['pending'][-1]
+        self.assertNotIn('id',row)
+        choice=dict(project='Lab',line='Perception',revision=view['sync']['revision'])
+        with self.assertRaisesRegex(ValueError,'invalid'):
+            self.run_sync(historyKey='f'*64,**choice)
+        confirmed=self.run_sync(historyKey=row['historyKey'],**choice)
+        self.assertEqual(confirmed['projects'][0]['lines'][0]['name'],'Perception')
+        with self.assertRaisesRegex(ValueError,'conflict'):
+            self.run_sync(historyKey=row['historyKey'],**choice)
+        self.assertEqual(confirmed['projects'],self.run_sync()['projects'])
+        self.assertEqual(len(confirmed['pending']),2)
 
     def test_first_install_and_incremental(self):
         self.assertEqual(load(self.base, self.path)['sync']['revision'], '')

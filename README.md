@@ -61,6 +61,10 @@ The read-only tree uses DSH's subagent catalog, not training logs. It never star
 
 ## Research across conversations
 
+**Historical evidence** is tracked independently of GPU plans. Dated Markdown headings, explicit research topics and recognized terms such as RL/GRPO, BEV and Jev can surface research that predates installation. Expand the historical section to inspect sources and corrections. Uncertain assignments require review. History does not create plan IDs or imply that a job is running. This is a bounded, rule-based scan, not a complete reconstruction of past conversations.
+
+Click the current conversation title beside a running or scheduled plan to open Chat and highlight the user instruction for the recorded registration, scheduling change or successful reservation. These actions are not proof of execution. Legacy plans use verified registration results; no fuzzy matching. The host resolves events on click and returns identifiers only, not message content.
+
 **Installing mid-project?** Click **Research → Smart sync**. No initial journal is required. Set `DSH_GPU_LAB_RECORDS` on the DSH host before startup to point to the project's records directory, or use `records/` beside the node configuration. Without reports, you can still start from registered plans. Sync runs only on demand, without a model call, conversation scraping, or queue changes.
 
 The scanner reads the project's `WORKLOG.md`, `RUNNING_JOBS.md`, `benchmark_results_log.md`, `experiment_registry.md`, `experiment_backlog.md` and bounded Markdown/JSON reports in `reports/` and `plans/`. Only include material suitable for display in GPU Lab. Explicit links such as `plan 0123456789ab; topic: Vision; result: accuracy 89%` or a plan title prefixed with `[topic: Vision]` allow automatic grouping. Ambiguous plans go to **Review** for assignment to an existing or new line. Logs without plan IDs do not create tasks. Check quoted evidence against the original before drawing conclusions.

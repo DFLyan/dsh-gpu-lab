@@ -10,10 +10,12 @@ for (const lang of ['zh','en']) test(`client: ${lang}, eight sections, preferenc
   let factory, page, cursor, saved, opened, selected
   saved=JSON.stringify({visible:lang==='zh'?legacy:[...legacy,'agents'],sectionsVersion:lang==='zh'?undefined:2,active:'chart',seconds:15})
   const dict={}
+  const catalog={hiddenId:{title:'First title'}}
   const values = []
   const effects=[],requests=[]
   const fetch=(url,{signal,...options})=>new Promise(resolve=>requests.push({url,signal,...options,respond:(data,status=200)=>resolve({status,ok:!!data&&status<400,json:async()=>data})}))
   const react = {
+    useSyncExternalStore:(_,get)=>get(),
     createElement: (type, props, ...children) => ({type,props,children}),
     useEffect(fn,deps) {
       const idx=cursor++,previous=effects[idx]
@@ -30,6 +32,7 @@ for (const lang of ['zh','en']) test(`client: ${lang}, eight sections, preferenc
   const loader = { load(spec) { factory = spec.factory } }
   runInNewContext(script, { fetch,AbortController,setTimeout,clearTimeout,window: { __ModuleLoader__: loader,localStorage:{getItem:()=>saved||null,setItem:(_,s)=>{saved=s}} } })
   factory(() => react).apply({
+    sessions:{list:{getSnapshot:()=>({byId:catalog})}},
     locale: { register(_, all) { Object.assign(dict,all[lang]) }, bind: () => key => { assert.ok(dict[key]); return dict[key] } },
     layout:{selectPanel:id=>{selected=id}},
     sidebarRight:{mounted:{getSnapshot:()=> 'session'},openTab:k=>{opened=k}},
@@ -137,6 +140,15 @@ for (const lang of ['zh','en']) test(`client: ${lang}, eight sections, preferenc
       const assigned=JSON.stringify(redraw())
       for(const s of [dict.syncAssigned,dict.syncNext,'Check signals','Trial chat','<data>literal'])assert.ok(assigned.includes(s),s)
       assert.ok(!assigned.includes(dict.syncPending))
+      const trial={...stored.tasks[0],sourceAction:'update',sourceSession:'hiddenId',status:'queued'}
+      for(const jobs of [[],[{plan_id:trial.id,vm:'local',gpus:[1]}]]) {
+        const link=find(draw({...stored,tasks:[trial],jobs,demo:false}),x=>x?.type?.name==='OriginLink')
+        assert.equal(buttons(link.type(link.props))[0].children[0],catalog.hiddenId.title)
+        catalog.hiddenId.title='New title'
+        const renamed=link.type(link.props)
+        assert.equal(buttons(renamed)[0].children[0],'New title')
+        assert.ok(!JSON.stringify(renamed).includes('hiddenId'))
+      }
       stored.research.pending=[{id:'000000000002',name:'Review me'}]
       command(redraw(),'syncReview').onClick()
       mutate(redraw(),'syncLine','existing:Alpha')
@@ -146,6 +158,46 @@ for (const lang of ['zh','en']) test(`client: ${lang}, eight sections, preferenc
       assert.ok(JSON.stringify(redraw()).includes(dict.syncChanged)&&!JSON.stringify(redraw()).includes('PRIVATE'))
       stored.research.sync.revision='r3'
       assert.ok(command(redraw(),'syncConfirm').disabled,'draft cannot use a revised catalog without review')
+      command(redraw(),'syncClose').onClick()
+      const historyKey='a'.repeat(64)
+      const history=[{topic:'R',name:'Earlier',source:'study.md:4',kind:'plan',text:'Protocol',date:'2026-01-01'},
+        {topic:'R',name:'Updated',source:'notes.md:7',kind:'correction',text:'Revised baseline',date:'2026-01-12'}]
+      const group={historyKey,name:'Old study',evidence:history}
+      stored={research:{projects:[],pending:[group,{historyKey:'b'.repeat(64),name:'Another study',evidence:[]}],sync:{...sync,revision:'r4',historyCount:0,historyScanned:6,historyReused:7,historySkipped:8}},tasks:[]}
+      const unlinked=JSON.stringify(redraw())
+      for(const part of [dict.historyFiles,dict.historyUnlinked,dict.syncScanned+' 6',dict.syncReused+' 7',dict.syncSkipped+' 8'])assert.ok(unlinked.includes(part))
+      assert.ok(!unlinked.includes('ID undefined'))
+      command(redraw(),'syncReview').onClick()
+      assert.equal(buttons(redraw()).filter(b=>b.children[0]===dict.syncConfirm).length,1)
+      mutate(redraw(),'syncNewProject','Legacy');mutate(redraw(),'syncNewLine','Studies')
+      const confirm=command(redraw(),'syncConfirm').onClick()
+      assert.deepEqual(JSON.parse(requests.at(-1).body),{historyKey,revision:'r4',project:'Legacy',line:'Studies'})
+      const archived={name:'Legacy',lines:[{name:'Studies',status:'historical',history}]}
+      requests.at(-1).respond({research:{projects:[...projects,archived],pending:[],sync:{...sync,revision:'r5',historyCount:2}},tasks:[]});await confirm
+      const past=redraw(),record=JSON.stringify(past)
+      assert.deepEqual(metrics(past),[1,0,0,0,2])
+      for(const s of [dict.historyLabel,dict.historyNote,dict.historyCount+' · 2',dict.historyCorrection,dict.historyEvidence+' · 2',dict.historyLatest+' · 2026-01-12','Revised baseline','study.md:4','notes.md:7'])assert.ok(record.includes(s),s)
+      assert.ok(!record.includes(dict.noRuns)&&!record.includes(historyKey)&&!record.includes(dict.records+' · '))
+      assert.ok(record.indexOf('Updated')<record.indexOf('Earlier'))
+      const mixed=()=>draw({research:{projects:[{name:'Legacy',lines:[...archived.lines,
+        {name:'Scheduled',runs:[{id:'next'}]},{name:'Training',runs:[{id:'now'}]}]}]},
+        tasks:[{id:'next',status:'queued',name:'Next'}],jobs:[{plan_id:'now',vm:'local',gpus:[0],saved:3,total:10}]})
+      const cards=()=>find(mixed(),n=>n?.props?.className==='rs-cards').children
+      assert.deepEqual(Array.from(cards(),card=>find(card,n=>n?.type==='h3').children[0].children[0].children[0]),['Training','Scheduled','Studies'])
+      assert.equal(find(cards()[0],n=>n?.type==='progress').props.value,3)
+      const openStates=()=>Array.from(cards(),x=>x.props['data-open'])
+      assert.deepEqual(openStates(),[false,false,false])
+      buttons(cards()[0])[0].props.onClick()
+      assert.deepEqual(openStates(),[true,false,false])
+      command(mixed(),'collapseLines').onClick()
+      assert.deepEqual(openStates(),[false,false,false])
+      command(mixed(),'expandLines').onClick()
+      assert.deepEqual(openStates(),[true,true,true])
+      for(const [filter,name] of [['past','Studies'],['plans','Scheduled'],['live','Training']]){
+        buttons(mixed()).find(b=>b.props.key===filter).props.onClick()
+        assert.equal(cards().length,1)
+        assert.equal(find(cards()[0],n=>n?.type==='h3').children[0].children[0].children[0],name)
+      }
     }
     if(key==='agents') {
       const tree=find(view,n=>n?.props?.className==='gpu-agents')

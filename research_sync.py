@@ -25,6 +25,66 @@ def _scan(root, tasks, cache):
     return runpy.run_path(str(Path(__file__).with_name('research_scan.py')))['scan'](root, tasks, cache)
 
 
+def _scan_history(root, cache):
+    return runpy.run_path(str(Path(__file__).with_name('history_scan.py')))['scan_history'](root, cache)
+
+
+def _history_groups(records):
+    # Group by topic, never by a synthetic GPU plan. Weak mentions need their own decision.
+    groups = {}
+    for item in records:
+        topic = _name(item['topic'])
+        strong = item.get('strong') is True
+        key = hashlib.sha256(_encode([topic, strong])).hexdigest()
+        group = groups.setdefault(key, dict(name=topic, strong=strong, entries=[]))
+        _check(item['kind'] in ('plan','result','progress','correction'))
+        entry = {k:_text(item[k]) for k in ('topic','name','date','source','text','kind')}
+        if entry['source'] and entry['name'] and entry not in group['entries']:
+            group['entries'].append(entry)
+    return groups
+
+
+def _merge_history(output, data, projects, lines):
+    groups = data.get('history', {})
+    choices = data.get('historyChoices', {})
+    _check(isinstance(groups, dict) and len(groups) <= 200)
+    existing = list(projects)
+    default = existing[0] if len(existing)==1 else Path(data['root']).name if not existing else None
+    count = 0
+    for key, group in groups.items():
+        _check(re.fullmatch('[a-f0-9]{64}', key))
+        topic = _name(group['name'])
+        entries = group['entries']
+        if not entries:
+            continue
+        choice = choices.get(key)
+        if choice:
+            project, name = _name(choice['project']), _name(choice['line'])
+        elif default and group.get('strong') is True:
+            project, name = default, topic
+        else:
+            output['pending'].append(dict(historyKey=key, name=topic, evidence=entries))
+            continue
+        if project not in projects:
+            projects[project] = dict(name=project, updated='', lines=[])
+            output['projects'].append(projects[project])
+        if (project, name) not in lines:
+            line = dict(name=name, question='', summary='', stage='', status='historical',
+                        source='', next=[], runs=[])
+            projects[project]['lines'].append(line)
+            lines[project, name] = line
+        line = lines[project, name]
+        history = line.setdefault('history', [])
+        for entry in entries:
+            if entry not in history:
+                history.append(entry)
+                count += 1
+        history.sort(key=lambda e:e['date'], reverse=True)
+    output['sync']['historyCount'] = count
+    for key in COUNT_KEYS:
+        output['sync']['history'+key.title()] = data.get('historyStats', {}).get(key, 0)
+
+
 def _check(ok, reason='invalid'):
     if not ok:
         raise ValueError(reason)
@@ -189,6 +249,7 @@ def _view(base, data):
         linked += 1
         run['evidence'] = evidence
 
+    _merge_history(output, data, projects, lines)
     _check(len(projects) <= 32 and len(lines) <= 256 and len(runs) <= MAX_PLANS
            and all(len(p['lines']) <= 64 for p in projects.values()), 'limit')
     for line in lines.values():
@@ -257,7 +318,10 @@ def _refresh(base, root, tasks, old):
         elif default and len(topics) == 1:
             row.update(project=default, line=next(iter(topics)))
     _check(len(rows) <= MAX_PLANS, 'limit')
+    history, history_cache, stats = _scan_history(root, old.get('historyCache', {}))
     return dict(version=VERSION, root=str(root), rows=rows, at=int(time.time()), cache=cache,
+                history=_history_groups(history), historyCache=history_cache, historyStats=stats,
+                historyChoices=old.get('historyChoices', {}),
                 **{k: counts[k] for k in COUNT_KEYS})
 
 
@@ -274,15 +338,19 @@ def sync_research(base, root, state, tasks, request):
             if not request:
                 data = _refresh(base, root, tasks, old or {})
             else:
-                _check(set(request) == {'id', 'project', 'line', 'revision'})
+                field = 'historyKey' if 'historyKey' in request else 'id'
+                _check(set(request) == {field, 'project', 'line', 'revision'})
                 _check(old and request['revision'] == view['sync']['revision'], 'conflict')
-                key = request['id']
-                _check(any(r['id'] == key for r in view['pending']))
-                _check(not any(t['id'] == key and t.get('status') in ('cancelled', 'canceled')
-                               for t in tasks), 'conflict')
+                key = _name(request[field])
+                _check(any(r.get(field) == key for r in view['pending']))
                 data = old
-                data['rows'][key].update(project=_name(request['project']),
-                                         line=_name(request['line']), confirmed=True)
+                choice = dict(project=_name(request['project']), line=_name(request['line']))
+                if field == 'historyKey':
+                    data.setdefault('historyChoices', {})[key] = choice
+                else:
+                    _check(not any(t['id'] == key and t.get('status') in ('cancelled', 'canceled')
+                                   for t in tasks), 'conflict')
+                    data['rows'][key].update(**choice, confirmed=True)
             data['token'] = secrets.token_hex(16)
             result = _view(base, data)
             _write(fd, state.name, data)

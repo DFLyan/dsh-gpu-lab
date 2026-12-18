@@ -228,6 +228,7 @@ def store(args, session, hosts, configured=None):
         else:
             task = tasks.get(args.get('id'))
             require(task and task['status'] in ('pending', 'queued'), '计划不存在或已结束')
+        old_status = task['status']
         other_lease = task['until'] > now and task.get('editor') != session
         if action in ('check', 'reserve'):
             ttl = args.get('ttl', 10)
@@ -248,6 +249,10 @@ def store(args, session, hosts, configured=None):
                 task.update(status='done' if action == 'complete' else 'cancelled', until=0)
         else:
             raise Invalid('操作不支持')
+        if action in ('register', 'reserve') or (action == 'update' and old_status != task['status']):
+            call = args.get('_callId')
+            task['origin'] = dict(action=action, session=session, at=time.time(),
+                                  callId=call if isinstance(call, str) and 0 < len(call) <= 512 else '')
         task.update(updated=now, editor=session)
         db.execute('INSERT OR REPLACE INTO tasks VALUES (?,?)', (task['id'], json.dumps(task)))
         db.commit()

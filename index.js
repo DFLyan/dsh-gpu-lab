@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { resolveOrigin } from './origin.js'
 
 const worker = fileURLToPath(new URL('./lab.py', import.meta.url))
 const actions = ['snapshot', 'query', 'register', 'update', 'complete', 'cancel', 'check', 'reserve']
@@ -49,8 +50,32 @@ async function conversationTitles(ctx, ids) {
 
 async function dashboard(ctx, sample) {
   const tasks = sample.tasks || []
-  const names = await conversationTitles(ctx, tasks.map(t=>t.session))
-  return {...sample, tasks:tasks.map(t=>({...t, sessionTitle:names.get(t.session)||''}))}
+  const priority = [...tasks].sort((a,b)=>Number(['done','cancelled'].includes(a.status))-Number(['done','cancelled'].includes(b.status)))
+  const names = await conversationTitles(ctx, [...priority.map(t=>t.origin?.session||t.session),...priority.map(t=>t.session)])
+  return {...sample, tasks:tasks.map(({origin,...t})=>({...t, sessionTitle:names.get(t.session)||'',
+    sourceTitle:names.get(origin?.session||t.session)||'',sourceAction:origin?.action||'register',sourceSession:origin?.session||t.session}))}
+}
+
+// Only look up an existing plan on explicit navigation. Never take a session ID from the requester.
+function originRoute(ctx,path,run) {
+  let pending=0
+  return {path,methods:['GET'],requestBody:'buffered',async fetch(request) {
+    const reply=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}})
+    const id=new URL(request.url).searchParams.get('plan')
+    if(!/^[a-f0-9]{12}$/.test(id||''))return reply({error:'invalid_plan'},400)
+    if(pending>=2)return reply({error:'busy'},429)
+    pending++
+    try {
+      const [task]=await run({action:'query',id},'view')
+      if(task?.id!==id)return reply({error:'missing'},404)
+      const sessionId=task.origin?.session||task.session
+      const signal=AbortSignal.any([request.signal,AbortSignal.timeout(10000)])
+      const found=await resolveOrigin(ctx,task,signal)
+      if(!found||found.sessionId!==sessionId||!Number.isSafeInteger(found.eventId)||found.eventId<0)
+        return reply({error:'no_anchor'},404)
+      return reply({sessionId,eventId:found.eventId,messageId:found.messageId})
+    } catch {return reply({error:'unavailable'},503)} finally {pending--}
+  }}
 }
 
 // The owner-only Fetch route lists live roots, never arbitrary Session IDs from disk.
@@ -217,6 +242,7 @@ export function apply(ctx) {
     }
     return flight
   }
+  ctx.connection.fetch.register(originRoute(ctx,'/api/dsh-gpu-lab/origin',run))
   // No paths, commands, queue actions or generated findings come from the browser.
   let syncing = false
   ctx.connection.fetch.register({
@@ -232,9 +258,11 @@ export function apply(ctx) {
       try {body=JSON.parse(text)} catch {return fail('invalid_request',400)}
       if(!body||Array.isArray(body)||typeof body!=='object')return fail('invalid_request',400)
       const keys=Object.keys(body).sort().join(',')
-      if(Object.keys(body).length && (keys!=='id,line,project,revision'||Object.keys(body).length!==4||
+      const validKey=(keys==='id,line,project,revision'&&/^[0-9a-f]{12}$/.test(body.id))||
+        (keys==='historyKey,line,project,revision'&&/^[0-9a-f]{64}$/.test(body.historyKey))
+      if(Object.keys(body).length && (!validKey||Object.keys(body).length!==4||
         Object.values(body).some(s=>typeof s!=='string'||!s.trim()||s.length>600||/[\x00-\x1f]/.test(s))||
-        !/^[0-9a-f]{12}$/.test(body.id)))return fail('invalid_request',400)
+        !body.project||!body.line))return fail('invalid_request',400)
       if(syncing)return fail('conflict',409)
       syncing=true
       try {
@@ -322,7 +350,7 @@ export function apply(ctx) {
         const { hosts, at } = await snapshot()
         return JSON.stringify({ hosts, at })
       }
-      const result = await run(input, exec.agent.id)
+      const result = await run({...input,_callId:exec.callId}, exec.agent.id)
       return JSON.stringify(Array.isArray(result) ? { tasks: result.slice(0, 100), total: result.length } : result)
     }
   })
