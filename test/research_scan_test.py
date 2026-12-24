@@ -77,6 +77,13 @@ class ScanTest(unittest.TestCase):
         data, _, _ = scan(self.root, self.tasks, {})
         self.assertEqual([x['text'] for x in data[A] if x['kind']=='next'], [f'{A} 下一步：核验配置'])
 
+    def test_conflicting_labels_survive_excerpt_truncation(self):
+        self.log.write_text(f'{A} 主线：视觉；主线：诊断\n' + ''.join(f'{A} 记录 {i}\n' for i in range(8)))
+        evidence,cache,_ = scan(self.root,self.tasks,{})
+        self.assertEqual(len(evidence[A]),3)
+        self.assertEqual(set(evidence[A][-1]['topicHints']),{'视觉','诊断'})
+        self.assertEqual(scan(self.root,self.tasks,cache)[0],evidence)
+
     def test_json(self):
         rows = [{'plan_id': B, 'topic': 'Research', 'date': '2025-11-12', 'result': 'improved 2%',
                  'secret': 'FORBIDDEN', 'next': ['rerun'], 'progress': f'compare {A}'},

@@ -10,9 +10,13 @@ See which GPUs have compute processes, inspect training progress and coordinate 
 
 Select either screenshot to enlarge it. These Chinese sidebar views show a customized deployment with sample host names and experiment records.
 
-## First stable release · 1.0.0
+## GPU Lab 1.1.0
 
-Earlier GitHub builds such as 1.4.2 used development numbering. The stable line starts at 1.0.0 with the research dashboard, historical evidence and conversation navigation intact. Because the new number is lower, an upgrade prompt may not appear. Back up your configuration and records, note the configuration path and disable the old plugin before switching sources. Do not enable two copies of `gpu_lab`. Once available on npm, install with `dsh plugin --profile web add dsh-gpu-lab@1.0.0`. If the release is still unavailable due to registry or minimum-age policies, use the source instructions below.
+In **Overview → GPU exclusions**, select physical devices by node and save. Excluded cards remain visible, but `check` and `reserve` reject a plan that needs any of them. Clear the selection and save to restore access. This setting persists in the shared plan database. It does not stop jobs, revoke existing leases or block commands launched outside GPU Lab. Update all cooperating instances before relying on it.
+
+Only processes verified as belonging to the local or SSH probe account can be linked to your experiments. Other and unverified processes still count toward device occupancy. Users sharing one OS account cannot be distinguished by UID. This release also improves classification feedback and re-registers the authenticated Web channel when the Web service starts late or restarts.
+
+Install with `dsh plugin --profile web add dsh-gpu-lab@1.1.0`. Earlier GitHub development builds such as 1.4.2 have higher numbers than the stable line, which started at 1.0.0. If no upgrade is offered, back up your configuration and records, note the configuration path and disable the old plugin before switching sources. Do not enable two copies of `gpu_lab`. If registry policy delays installation, use the source instructions below.
 
 ## Install from a source checkout
 
@@ -56,14 +60,19 @@ Use a unique, stable ID per physical machine. IDs and SSH aliases use letters, d
 ## What the dashboard knows
 
 - **Overview / Running:** NVIDIA physical device indices, utilization, memory, temperature and compute PIDs. Grouping distributed workers by recognized parent launcher and program label is best effort. Limited PID visibility, containers or MIG may hide or distort data.
-- **Progress:** redirect stdout/stderr to a `.log`, `.out` or `.txt` below a configured root. For Hugging Face Trainer, pass `--output_dir` pointing to a subdirectory with `trainer_state.json` or numbered checkpoints. Saved steps can lag. ETA uses remaining steps × observed tqdm seconds/iteration, not GPU utilization. Missing, stale or incompatible rates leave ETA unknown; evaluation and checkpoint overhead may change completion time.
+- **Progress:** redirect stdout/stderr to a `.log`, `.out` or `.txt` below a configured root. For Hugging Face Trainer, pass `--output_dir` pointing to a subdirectory with `trainer_state.json` or numbered checkpoints. The current step may be ahead of the saved step. ETA uses observed tqdm rates or timing between consecutive optimizer reports in supported grouped runs, never GPU utilization. Stale or incompatible rates leave ETA unknown.
+- **Linked views:** Overview groups related workers by verified plan. Open Running for per-worker details, or follow a link to a plan, original instruction or research line. Queue and Submissions can be searched by title, ID, node or line. Offline or out-of-date telemetry is not proof that a queued plan is still waiting. Pausing keeps the last sample visible; manual refresh still works.
 - **Queue / Timeline:** plans registered by cooperating agents; no inference from chat history, arbitrary scripts or scheduler queues. The timeline uses Unix seconds for planned start, minutes for planned duration and the viewer's local time. Incomplete times have no bar.
-- **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%) and compute activity on a reserved card. Warnings are not proof of failure.
-- **Subagents:** select a loaded DSH root session to see its delegation tree, task descriptions and activity. Inactive means no turn is running, not that the task succeeded or failed. Plans match only by exact registering session ID. A parent's plans are not attributed to its children.
+- **Alerts:** telemetry warnings, high temperature (85°C), high VRAM (98%), unresolved dependencies and activity not attributed to a reservation's plan. Warnings are not proof of failure.
+- **Subagents:** select a loaded DSH root session to see its delegation tree, task descriptions and activity. Inactive means no turn is running, not that the task succeeded or failed. Registration and later scheduling or reservation actions use exact session IDs. A parent's plans are not attributed to children just because they belong to its tree.
 
 The read-only tree uses DSH's subagent catalog, not training logs. It never starts or wakes agents. It displays conversation titles, task descriptions and models. Missing titles appear as “Untitled conversation”; session IDs are used internally. If you have customized visible views, enable **Subagents** in display settings.
 
 ## Research across conversations
+
+Smart sync also classifies plans. Use **Auto-classify** to reconsider synced entries after edits. **Manage assignments** shows the matched label, title, distinctive terms from curated or manually assigned runs, or historical topic. Reassign a plan or a history group there. Manual choices survive subsequent scans; handwritten journal assignments remain authoritative. Ambiguous matches stay in review. Inferred titles do not become training examples for later guesses.
+
+Run **Smart sync** once when prompted after an upgrade. Ordinary refresh never rescans your journal. New registrations and active plans awaiting classification are listed separately. History reflects the configured, readable sources; the sync reports entries no longer found after a journal rotation. Empty manual projects and lines remain selectable.
 
 **Historical evidence** is tracked independently of GPU plans. Dated Markdown headings, explicit research topics and recognized terms such as RL/GRPO, BEV and Jev can surface research that predates installation. Expand the historical section to inspect sources and corrections. Uncertain assignments require review. History does not create plan IDs or imply that a job is running. This is a bounded, rule-based scan, not a complete reconstruction of past conversations.
 

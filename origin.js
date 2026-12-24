@@ -69,6 +69,10 @@ function locate(observation, task, sessionId, signal) {
 
 /** Resolve only a server-selected stored task. No prompt, arguments or tool output leave this module. */
 export async function resolveOrigin(ctx, task, signal) {
+  // Some worker versions recorded an empty call ID when the runtime omitted it.
+  // Only a registration can still be proved by the matching original result.
+  if (task?.origin?.action === 'register' && task.origin.callId === '' && task.origin.session === task.session)
+    task = {...task, origin:undefined}
   const anchor = task?.origin
   const sessionId = anchor ? anchor.session : task?.session
   if (signal?.aborted || !identifier(sessionId) || typeof task?.id !== 'string' || !/^[0-9a-f]{12}$/.test(task.id)) return null

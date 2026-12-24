@@ -21,7 +21,8 @@ _study = re.compile(r'实验|诊断|训练|评测|复核|对照|分析|验收|�
                     r'验证|配对|复现|短训|端点|基线|消融|计划|路线|实测|探针|冒烟|复盘|'
                     r'\b(?:experiment|results?|evaluation|training|pilot|checkpoint|ablation|baseline)\b', re.I)
 _correction = re.compile(r'撤回|更正|纠正|作废|推翻|勘误|\b(?:withdrawn|retracted|erratum|correction)\b', re.I)
-_negative = re.compile(r'不涉及|不动|无关|未开展|暂停其他|非本|另一个项目|仅可选|jev\s*式|do not touch|unrelated', re.I)
+_negative = re.compile(r'不涉及|不动|无关|未开展|暂停其他|非本|另一个项目|仅可选|jev\s*式|do not touch|unrelated|'
+                       r'(?:非|不含|不做|不用|不使用|不是|排除|\b(?:no|not|without|exclude)\b)\s*(?:强化学习|rl|bev|jev|grpo)', re.I)
 _label = re.compile(r'^(?:[\d\s.、:：·()年月日+/-]+)?(?:科研主线|研究主线|研究方向|主线|topic|research line)\s*[:：=]', re.I)
 _token_rl = re.compile(r'(?<![\w-])token(?= +RL\b)', re.I)
 _heading = re.compile(r'^(#{1,6})\s+(.+)')
@@ -97,8 +98,25 @@ def _sections(data, source):
             dates[depth] = day
             heading, body = (name, n, day), []
             continue
-        # In chronological ledgers dated bullets may be independent entries, not heading text.
+        # A plan-bearing section is evidence for a numbered plan, not an extra
+        # historical experiment. Check even after the three-line excerpt is full.
         separate = raw.startswith(('- ', '* ')) and (_date(raw[:25]) or _label.match(raw[2:]))
+        if _reader['_ID'].search(raw) and (not separate or not body):
+            heading, body = None, []
+            continue
+        if heading and not body and _label.match(raw.lstrip('- *')):
+            # A section header followed by a topic label is a single study. Do
+            # not emit the label before checking its body for an explicit plan.
+            line = _clean(raw)
+            label = _record(line, [], source, n, heading[2], False)
+            if label:
+                parent = _record(heading[0], [line], source, heading[1], heading[2], True)
+                if parent and parent['topic'] == label['topic']:
+                    body.append(line)
+                else:
+                    heading = (line, n, heading[2])
+                continue
+        # In chronological ledgers dated bullets may be independent entries, not heading text.
         if separate and heading:
             yield _record(heading[0], body, source, heading[1], heading[2], True)
             heading, body = None, []
@@ -116,10 +134,19 @@ def _sections(data, source):
 def _limit(rows):
     groups = defaultdict(list)
     seen = set()
-    for row in sorted(rows, key=lambda x: (x['strong'], x['kind']=='correction',
-                      x['source'].startswith('benchmark_results_log.md:'), x['date']), reverse=True):
+    # A combined, dated report and its undated component often contain the
+    # very same section. Prefer its dated source, retaining distinct dated runs.
+    ranked = sorted(rows, key=lambda x: (x['strong'], x['kind']=='correction',
+                    x['source'].startswith('benchmark_results_log.md:'), x['date']), reverse=True)
+    def identity(row):
+        return row['topic'], row['name'].casefold(), row['text']
+    dated = {identity(row) for row in ranked if row['date']}
+    for row in ranked:
+        item = identity(row)
+        if not row['date'] and item in dated:
+            continue
         group = groups[row['topic']]
-        key = (row['topic'], row['name'], row['text'])
+        key = (item, row['date'])
         if key not in seen and len(group) < 100:
             group.append(row)
             seen.add(key)
@@ -131,7 +158,7 @@ def _limit(rows):
 def scan_history(root: Path, cache: dict):
     """Return bounded excerpts, a JSON cache and independent file counters."""
     root = Path(root)
-    signature = hashlib.sha256(('history-1:' + str(root.absolute())).encode()).hexdigest()
+    signature = hashlib.sha256(('history-2:' + str(root.absolute())).encode()).hexdigest()
     old = cache.get('files', {}) if isinstance(cache, dict) and cache.get('signature') == signature else {}
     stats = dict(scanned=0, reused=0, skipped=0)
     files, rows = {}, []

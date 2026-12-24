@@ -137,7 +137,8 @@ def _date(s):
 
 
 def _markdown(data, known, source):
-    heading_date = heading_topic = fence = ''
+    heading_date = fence = ''
+    heading_topics = set()
     for n, line in enumerate(data.splitlines(), 1):
         line = line.strip()
         if line.startswith(('```', '~~~')):
@@ -148,15 +149,14 @@ def _markdown(data, known, source):
             continue
         heading = line.startswith('#')
         if heading:
-            heading_date = heading_topic = ''
+            heading_date, heading_topics = '', set()
         if not heading and not _ID.search(line):
             continue
         text = _clean(line)
-        match = _TOPIC.search(text)
-        topic = _TOPIC_END.split(match[1], 1)[0].strip(' #:-·') if match else ''
+        topics = {_TOPIC_END.split(m[1], 1)[0].strip(' #:-·') for m in _TOPIC.finditer(text)} - {''}
         if heading:
             heading_date = _date(text)
-            heading_topic = topic
+            heading_topics = topics
         ids = list(_ID.finditer(text))
         if len({m[1].lower() for m in ids}) != 1:
             continue
@@ -168,9 +168,12 @@ def _markdown(data, known, source):
             kind = 'next'
         elif (_RESULT.search(text[:240]) or re.search(r'结项[，。；]|未晋级|未过预设继续线', text[:240])) and not _PENDING.search(text):
             kind = 'result'
-        yield key, dict(source=f'{source}:{n}', text=text[:240], kind=kind,
-                        date=_date(text) or heading_date,
-                        topic=topic or heading_topic)
+        labels = sorted(topics or heading_topics)
+        evidence = dict(source=f'{source}:{n}', text=text[:240], kind=kind,
+                        date=_date(text) or heading_date, topic=labels[0] if labels else '')
+        if len(labels) > 1:
+            evidence['topicHints'] = labels[:2]
+        yield key, evidence
 
 
 def _unique(pairs):
@@ -219,7 +222,13 @@ def _keep(groups, key, evidence):
     if evidence not in bucket:
         bucket.append(evidence)
         bucket.sort(key=lambda x: x['date'])
-        del bucket[:-3]
+        if len(bucket) > 3:
+            # Retain topic conflicts even when rolling excerpts evict the original
+            # label. Two distinct labels suffice to force human review.
+            hints = {t for item in bucket for t in (item.get('topicHints') or [item['topic']]) if t}
+            del bucket[:-3]
+            if hints:
+                bucket[-1] = dict(bucket[-1], topicHints=sorted(hints)[:2])
 
 
 def _flat(groups):
@@ -230,7 +239,7 @@ def scan(root: Path, tasks: list[dict], cache: dict):
     """Return all evidence (including cache hits), replacement cache, and file counters."""
     stats = dict(scanned=0, reused=0, skipped=0)
     known = {t['id'].lower() for t in tasks if isinstance(t.get('id'), str) and _ID.fullmatch(t['id'])}
-    signature = hashlib.sha256(('v2:' + str(root) + ':' + ','.join(sorted(known))).encode()).hexdigest()
+    signature = hashlib.sha256(('v3:' + str(root) + ':' + ','.join(sorted(known))).encode()).hexdigest()
     previous = cache.get('files') if isinstance(cache, dict) and cache.get('signature') == signature else None
     previous = previous if isinstance(previous, dict) else {}
     files, groups = {}, {}

@@ -92,6 +92,9 @@ test('Agent trees: absent services and failures stay isolated, bounded and cance
   assert.equal((await absent()).status,503)
   const live = []
   const agents = {list:()=>live, get:id=>live.find(a=>a.id===id)}
+  const unloaded = treeEndpoint(t,agents)
+  assert.equal((await unloaded('?root=closed')).status,404)
+  assert.equal((await unloaded()).status,503)
   const service = {rootOf:a=>a, listDescendants:async()=>{throw Error('SECRET')}}
   const query = treeEndpoint(t,agents,service)
   assert.equal((await (await query()).json()).rootId,null)
@@ -114,6 +117,49 @@ test('Agent trees: absent services and failures stay isolated, bounded and cance
   assert.equal(cancelled,2)
 })
 
+test('GPU Lab Web RPC: Web may start after the tool or be replaced',async t=>{
+  let mount,tool
+  const routes=[]
+  apply({
+    get:()=>undefined,effect:fn=>t.after(fn()),tools:{register(spec){tool=spec}},
+    inject(deps,run){assert.deepEqual(deps,['webServer']);mount=run},
+    connection:{fetch:{register(route){routes.push(route)}},rpc:{handle(){assert.fail('RPC must belong to the Web scope')}}}
+  })
+  assert.equal(tool.name,'gpu_lab')
+  const paths=routes.map(r=>r.path)
+  assert.equal(new Set(paths).size,7)
+  assert.equal(paths.length,7)
+  assert.deepEqual(routes.find(r=>r.path==='/api/dsh-gpu-lab/policy').methods,['POST'])
+  assert.equal(typeof mount,'function','must subscribe even when webServer is missing at apply time')
+  for(let i=0;i<2;i++) {
+    const channels=[]
+    mount({connection:{rpc:{handle(path,handler){channels.push(path);assert.equal(typeof handler,'function')}}}})
+    assert.deepEqual(channels,['/dsh-gpu-lab'])
+    assert.deepEqual(routes.map(r=>r.path),paths,'must not re-register the fixed API routes')
+  }
+})
+
+test('GPU Lab Web RPC: owner-only, fixed operations, cancellation and original validators',async t=>{
+  let handle
+  apply({get:()=>undefined,inject(_,run){run(this)},effect:fn=>t.after(fn()),tools:{register(){}},
+    connection:{fetch:{register(){}},rpc:{handle(channel,handler){assert.equal(channel,'/dsh-gpu-lab');handle=handler}}}})
+  const controller=new AbortController()
+  const invoke=async (op,arg=null,kind='owner')=>(await handle(op,arg,controller.signal,{principal:{kind}})).value
+  for(const op of ['snapshot','origin','agents','nodes','aliases','testSSH','saveNodes','sync']) {
+    assert.deepEqual(await invoke(op,null,'share-viewer'),{status:403,data:null})
+    assert.deepEqual(await invoke(op,'{}','api'),{status:403,data:null})
+  }
+  assert.equal((await invoke('register')).status,404)
+  assert.equal((await invoke('../other')).status,404)
+  assert.equal((await invoke('snapshot',{action:'cancel'})).status,400)
+  assert.equal((await invoke('sync','{"action":"cancel"}')).status,400)
+  assert.equal((await invoke('saveNodes','{}')).status,400)
+  assert.equal((await invoke('testSSH','{"aliases":["-bad"]}')).status,400)
+  assert.equal((await invoke('agents','x'.repeat(513))).status,400)
+  controller.abort()
+  assert.equal((await invoke('snapshot')).status,401)
+})
+
 test('Host plugin: real worker, isolated storage, two sessions and a simulated GPU', async t => {
   const home = await mkdtemp(join(tmpdir(), 'gpu-lab-test-'))
   const before = { ...process.env }
@@ -122,19 +168,24 @@ test('Host plugin: real worker, isolated storage, two sessions and a simulated G
   process.env.PATH = `${home}:${before.PATH}`
   delete process.env.DSH_GPU_LAB_CONFIG
   await writeFile(join(home, 'nvidia-smi'), `#!/bin/sh
-case "$1" in --query-gpu=*) echo '0,FAKE,Demo,0,8192,0,25';; esac\n`, { mode: 0o700 })
+case "$1" in --query-gpu=*) echo x >> "$HOME/samples"; echo '0,FAKE,Demo,0,8192,0,25';; esac\n`, { mode: 0o700 })
   await writeFile(join(home, 'lslocks'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
   delete process.env.DSH_GPU_LAB_RECORDS
-  let api, nodes, ssh, tool, unload, sync, origin, title='Original', targetId
+  let api, nodes, ssh, tool, unload, sync, origin, title='Original', targetId, pauseTitle, rpc
   apply({
+    inject(_,run){run(this)},
     get(key) {return key==='sessionQuery'?{
-      readTitleSnapshots:async ids=>ids.map(sessionId=>({sessionId,status:'fulfilled',value:{title:{title}}})),
+      readTitleSnapshots:async ids=>{
+        const results=ids.map(sessionId=>({sessionId,status:'fulfilled',value:{title:{title}}}))
+        if(pauseTitle)await pauseTitle()
+        return results
+      },
       observeSession:async id=>({header:{id},events:[{seq:0,type:'turn/start',data:{turn:1}},
         {seq:1,type:'user/message',surfaceOp:'append',data:{id:'prompt',role:'user',source:{kind:'user'},text:'PRIVATE'}},
         {seq:2,type:'tool/call',data:{turn:1,step:1,name:'gpu_lab',callId:'call-b-update',arguments:JSON.stringify({action:'update',id:targetId})}}]})
     }:undefined},
     effect(fn) { unload = fn() },
-    connection: { fetch: { register(route) { if(route.path.endsWith('/origin'))origin=route; else if(route.path.endsWith('/research-sync')) sync=route; else if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else if(route.path==='/api/dsh-gpu-lab') api = route } } },
+    connection: { rpc:{handle(_,handler){rpc=handler}},fetch: { register(route) { if(route.path.endsWith('/origin'))origin=route; else if(route.path.endsWith('/research-sync')) sync=route; else if(route.path.endsWith('/nodes/ssh')) ssh=route; else if(route.path.endsWith('/nodes')) nodes=route; else if(route.path==='/api/dsh-gpu-lab') api = route } } },
     tools: { register(spec) { tool = spec } }
   })
   t.after(unload)
@@ -146,6 +197,8 @@ case "$1" in --query-gpu=*) echo '0,FAKE,Demo,0,8192,0,25';; esac\n`, { mode: 0o
   const readNodes=async()=> (await nodes.fetch(new Request(url))).json()
   const saveNodes=(body,headers={'content-type':'application/json','x-gpu-lab':'nodes'})=>nodes.fetch(new Request(url,{method:'POST',headers,body:JSON.stringify(body)}))
   const config=await readNodes()
+  const readRPC=async op=>(await rpc(op,null,new AbortController().signal,{principal:{kind:'owner'}})).value
+  assert.deepEqual((await readRPC('nodes')).data,config)
   // Replace SSH with a marker executable. No connection is attempted in this test.
   await mkdir(join(home,'.ssh'),{mode:0o700})
   await writeFile(join(home,'.ssh','config'),'Host node-a node-b\n  User private-user\nHost *\n  ForwardAgent no\n',{mode:0o600})
@@ -184,9 +237,24 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(a.session, 'a')
   assert.equal(a.status,'pending')
   assert.equal((await call('b','query')).tasks[0].id, a.id)
+  const [view,telemetry,web]=await Promise.all([api.fetch().then(r=>r.json()),call('a','snapshot'),readRPC('snapshot')])
+  assert.deepEqual(web,{status:200,data:view})
+  assert.deepEqual(telemetry,{hosts:view.hosts,at:view.at,excluded:{}})
+  assert.equal(await readFile(join(home,'samples'),'utf8'),'x\n','UI and tool share only the in-flight probe')
   const journal=join(home,'.config','dsh-gpu-lab','research.json')
   assert.deepEqual(sync.methods,['POST'])
   const scan=(body={},headers={'content-type':'application/json','x-gpu-lab':'research'})=>sync.fetch(new Request('http://localhost'+sync.path,{method:'POST',headers,body:JSON.stringify(body)}))
+  // Delay title metadata after a real snapshot, then commit changes before it returns.
+  const overlap=async change=>{
+    const started=Promise.withResolvers(), release=Promise.withResolvers()
+    pauseTitle=()=>{pauseTitle=null; started.resolve(); return release.promise}
+    const pending=api.fetch()
+    await Promise.race([started.promise,pending.then(()=>assert.fail('snapshot did not read titles'))])
+    try {await change()} finally {release.resolve()}
+    const response=await pending
+    assert.equal(response.status,200)
+    return response.json()
+  }
   assert.equal((await scan({},{})).status,415)
   assert.equal((await scan({root:'/tmp'})).status,400)
   assert.equal((await scan({action:'cancel',id:a.id})).status,400)
@@ -199,13 +267,22 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(first.research.sync.scanned,1)
   assert.ok(first.research.pending[0].evidence[0].source.includes('WORKLOG.md'))
   const decision={id:a.id,project:'Lab',line:'Vision',revision:first.research.sync.revision}
-  const accepted=await (await scan(decision)).json()
+  let accepted
+  const reclassified=await overlap(async()=>{accepted=await (await scan(decision)).json()})
+  assert.equal(reclassified.research.sync.revision,accepted.research.sync.revision)
+  assert.equal(reclassified.research.pending.length,0)
   assert.equal(accepted.research.projects[0].lines[0].runs[0].id,a.id)
   assert.equal((await scan(decision)).status,409)
   const second=await (await scan()).json()
   assert.equal(second.research.sync.reused,1)
   assert.equal(second.research.pending.length,0)
   assert.equal(second.tasks[0].status,'pending')
+  const auto={auto:true,revision:second.research.sync.revision}
+  assert.equal((await scan({...auto,auto:1})).status,400)
+  assert.equal((await scan({...auto,extra:'x'})).status,400)
+  const classified=await (await scan(auto)).json()
+  assert.equal(classified.research.assignments[0].method,'manual')
+  assert.equal((await scan(auto)).status,409)
   await writeFile(join(records,'benchmark_results_log.md'),'## 2025-07-03 · Flow-GRPO 训练结果\n实验结果：有改善。\n## 2025-07-04 · BEV 备忘\n后续实验仍需验证。\n')
   const updated=await (await scan()).json()
   assert.equal(updated.research.sync.historyCount,1)
@@ -235,14 +312,37 @@ printf '%s\\n' demo-host 'NVIDIA A100' 'NVIDIA A100' 'NVIDIA H100'
   assert.equal(malformed.tasks.length,1)
   targetId=a.id
   assert.equal(data.tasks[0].sourceTitle,'Original')
-  title='Renamed'
-  await call('b','update',{id:a.id,status:'queued',_callId:'forged'})
+  const renamed=await overlap(async()=>{
+    title='Renamed'
+    await call('b','update',{id:a.id,status:'queued',_callId:'forged'})
+  })
+  assert.equal(renamed.tasks[0].sourceSession,'b')
+  assert.equal(renamed.tasks[0].status,'queued')
+  const changed=await overlap(async()=>{
+    const latest=await readNodes()
+    latest.hosts[0].name='Edited during collection'
+    assert.equal((await saveNodes(latest)).status,200)
+  })
+  assert.equal(changed.hosts[0].name,'Edited during collection')
   const current=(await (await api.fetch()).json()).tasks[0]
   assert.equal(current.sourceSession,'b')
   assert.equal(current.sourceTitle,'Renamed')
   const lookup=id=>origin.fetch(new Request('http://localhost'+origin.path+'?plan='+id))
   assert.equal((await lookup('bad')).status,400)
   assert.deepEqual(await (await lookup(a.id)).json(),{sessionId:'b',eventId:1,messageId:'prompt'})
+  const savePolicy=async(body,kind='owner')=>(await rpc('savePolicy',JSON.stringify(body),new AbortController().signal,{principal:{kind}})).value
+  const draft={revision:view.policy.revision,excluded:{local:[0]}}
+  await assert.rejects(call('view','policy_save',draft),/Unknown/)
+  assert.equal((await savePolicy(draft,'guest')).status,403)
+  assert.equal((await savePolicy({...draft,action:'cancel'})).status,400)
+  assert.equal((await savePolicy({...draft,excluded:{local:[true]}})).status,400)
+  const updatedView=await overlap(async()=>assert.equal((await savePolicy(draft)).status,200))
+  assert.equal(updatedView.hosts[0].cards[0].excluded,true)
+  assert.equal((await savePolicy(draft)).status,409)
+  assert.deepEqual((await call('a','query')).excluded,draft.excluded)
+  assert.equal((await call('a','check',{id:a.id})).clear,false)
+  assert.equal((await call('a','reserve',{id:a.id})).reserved,false)
+  assert.equal((await savePolicy({revision:updatedView.policy.revision,excluded:{}})).status,200)
   assert.equal((await call('a','check',{id:a.id})).clear,true)
   assert.ok((await call('a','reserve',{id:a.id})).until > Date.now()/1000)
   assert.equal((await call('b','reserve',{id:a.id})).reserved,false)

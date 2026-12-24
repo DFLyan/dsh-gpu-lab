@@ -94,6 +94,60 @@ def verify(home):
             assert args[-2] in ('gpu-box', 'n-3') and '-oStrictHostKeyChecking=yes' in args
         return json.dumps(data).encode()
 
+    with patch('subprocess.check_output', side_effect=simulate), patch.dict(run.__globals__, DB=home/'isolated.sqlite3'):
+        def policy(revision, excluded, session='view'):
+            return call('policy_save', session, revision=revision, excluded=excluded)
+
+        def queue(vm, devices):
+            return call('register', name='fixture', vm=vm, gpus=devices, status='queued')['id']
+
+        assert call('snapshot')['policy'] == dict(revision='0', excluded={})
+        assert call('query', _includePolicy=True) == dict(tasks=[], total=0, excluded={})
+        rejected(policy, '0', {}, 'agent')
+        for bad in [None, [], {'absent': []}, *({'local': item} for item in
+                    ('0', [1,1], [True], [-1], [65536], [0.5], ['1'], [{}], list(range(257))))]:
+            rejected(policy, '0', bad)
+        assert call('snapshot')['policy']['revision'] == '0'
+        lease = queue('node2', [1, 10])
+        until = call('reserve', id=lease)['until']
+        mixed = queue('node2', [2, 11])
+        blocked = {'node2': [10, 11], 'node3': [0]}
+
+        def compete(_):
+            try:
+                return policy('0', {'local': [], 'node2': [11, 10], 'node3': [0]})
+            except lab['Invalid'] as exc:
+                assert str(exc) == 'policy_conflict'
+
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            winner, = [row for row in pool.map(compete, range(4)) if row]
+        snap = call('snapshot')
+        assert snap['policy'] == winner and winner['excluded'] == blocked
+        for host in snap['hosts']:
+            assert [card['i'] for card in host['cards'] if card['excluded']] == blocked.get(host['vm'], [])
+        rejected(save, rev, nodes[:2])  # no plans on node3; policy protects its identity
+        rejected(save, rev, [*nodes[:2], dict(nodes[2], ssh='other')])
+        assert call('query', _includePolicy=True) == dict(tasks=call('query'), total=2, excluded=blocked)
+        assert call('query', id=lease)[0]['until'] == until
+        assert call('query', id=mixed)[0]['excludedGpus'] == [11]
+        for task in (lease, mixed, queue('node3', [0])):
+            for action in ('check', 'reserve'):
+                result = call(action, id=task)
+                assert result['conflicts'] and not result['clear'] and not result['reserved']
+        assert not call('check', id=queue('node2', [1]))['clear']  # existing lease
+        assert call('check', id=queue('node2', [2]))['clear']  # blocked FIFO head
+        assert call('reserve', id=queue('local', [0, 10, 11]))['until']  # same IDs on another node
+        pending = call('register', name='draft', vm='node3', gpus=[0])
+        assert pending['excludedGpus'] == [0]
+        assert 'excludedGpus' not in call('cancel', id=pending['id'])
+        with patch.dict(run.__globals__, config=lambda: {'local': nodes[0]}):
+            rejected(policy, winner['revision'], {'node2': [9]})
+            reduced = policy(winner['revision'], {'node2': [10], 'node3': [0]})
+            assert reduced['excluded'] == {'node2': [10], 'node3': [0]}
+        assert policy(reduced['revision'], {})['excluded'] == {}
+        assert all('excludedGpus' not in row for row in call('query'))
+        assert call('reserve', id=mixed)['until']
+
     with patch('subprocess.check_output', side_effect=simulate):
         snap = call('snapshot')['hosts']
         assert [m['vm'] for m in snap] == [m['host'] for m in snap] == list(config())
@@ -133,11 +187,14 @@ def verify(home):
     log = roots / 'train.log'
     log.write_text('SECRET | 3/10 [00:06<00:14, 2.00s/it]')
     (proc / '42').mkdir(parents=True)
+    status = 'Uid:\t' + '\t'.join([str(os.geteuid())] * 4) + '\n'
+    (proc / '42/status').write_text(status)
     (proc / '42/cmdline').write_bytes(b'torchrun\0')
     (proc / 'uptime').write_text('1000.00 0.00')
     for pid in ('51', '52'):
         base = proc / pid
         (base / 'fd').mkdir(parents=True)
+        (base / 'status').write_text(status)
         ticks = (800 if pid == '52' else 900) * os.sysconf('SC_CLK_TCK')
         (base / 'stat').write_text(f'{pid} (python) worker) S 42 ' + '0 ' * 17 + str(ticks))
         (base / 'cmdline').write_bytes(f'python\0train.py\0--token=SECRET\0--output_dir={folder.parent}\0'.encode())
@@ -151,6 +208,13 @@ def verify(home):
         return '0,u1,Test,5,100,75,40\n11,u2,Test,10,100,95,50'
 
     with patch.dict(probe.__globals__, PROC=proc, ROOTS=[str(roots)], cmd=fake_cmd):
+        (proc/'51/status').write_text('Uid:\t' + '\t'.join([str(os.geteuid()+1)] * 4) + '\n')
+        (proc/'52/status').write_text('')
+        restricted = probe()
+        assert not restricted['jobs'] and restricted['cards'][0]['external'] == restricted['cards'][1]['unknown'] == 1
+        assert all(c['pids'] for c in restricted['cards'])
+        for pid in ('51', '52'):
+            (proc/pid/'status').write_text(status)
         result = probe()
         assert 'SECRET' not in json.dumps(result) and str(home) not in json.dumps(result)
         job, = result['jobs']
@@ -185,6 +249,61 @@ def verify(home):
             assert job.get('summary') == expected
         os.utime(log, (1, 1))
         assert 'eta' not in probe()['jobs'][0]
+        from datetime import datetime
+        group_file = roots / 'fit' / 'A' / 'run.log'
+        checkpoint = group_file.parent / 'checkpoint-0002'
+        checkpoint.mkdir(parents=True)
+        (checkpoint / 'trainer_state.json').write_text('{"global_step":2,"max_steps":100,"identity":{"arm":"A","updates_per_group":2}}')
+        def grouped(age=0):
+            rows = []
+            for n in (2,4,6):
+                stamp = datetime.fromtimestamp(time.time()-age-(6-n)*5).astimezone().isoformat(timespec='seconds')
+                rows.append(f"{stamp} A {n}/100 {{'step': {n}, 'loss': 1.5e-05, 'kl': 0.1}} group_s=10.0\n")
+            group_file.write_text(''.join(rows)+rows[-1].replace('6/100','8/100').rstrip())
+            data = dict(name='worker',total=None)
+            probe.__globals__['enrich'](data,group_file,None,[])
+            return data
+        result = grouped()
+        assert result['step']==6 and result['saved']==2 and result['total']==100 and result['arm']=='A'
+        assert result['speed']==5 and result['loss']=='1.5e-05' and 'eta' in result
+        stale = grouped(1000)
+        assert 'eta' not in stale and stale['step']==2 and 'arm' not in stale
+        resolver = probe.__globals__['worker_log']
+        (base / 'fdinfo').mkdir()
+        (base / 'fd/64').symlink_to(group_file)
+        (base / 'fdinfo/64').write_text('flags:\t0100000\n')
+        assert resolver(base, log) == log  # read-only FD is not the worker's stream
+        (base / 'fdinfo/64').write_text('flags:\t0102001\n')
+        assert resolver(base, log) == group_file
+        other = group_file.parent.parent / 'B' / 'run.log'
+        other.parent.mkdir()
+        other.write_text('')
+        (base / 'fd/65').symlink_to(other)
+        (base / 'fdinfo/65').write_text('flags:\t0102001\n')
+        assert resolver(base, log) == log  # ambiguous writers
+        assert not probe.__globals__['train_bars']('Loading weights: 100%|#| 5/5 [00:03, 4.6it/s]')
+        def split_sample(arms,stamp):
+            jobs = [dict(ownAccount=True, name='worker', plan_hint=plan['id'], arm=arm, gpus=[gpu]) for arm,gpu in zip(arms,plan['gpus'])]
+            snap = {'local':dict(vm='local',jobs=jobs,at=stamp,cards=result_cards)}
+            status = lab['attach_titles'](snap,[plan])[0]['status']
+            assert all('plan_hint' not in job for job in jobs)
+            return status
+        result_cards=[{'i':i} for i in plan['gpus']]
+        for flag in (None, False, 'true'):
+            foreign = dict(ownAccount=flag, plan_hint=plan['id'], gpus=plan['gpus'])
+            scope = {'local': dict(vm='local', jobs=[foreign])}
+            assert lab['attach_titles'](scope, [plan])[0]['status'] == 'queued' and not scope['local']['jobs']
+        assert split_sample('AB',time.time())=='running'
+        assert split_sample('AA',time.time())==split_sample('A',time.time())==split_sample('AB',0)=='queued'
+        newer = checkpoint.parent / 'checkpoint-0008'
+        newer.mkdir()
+        (newer / 'trainer_state.json').write_text('{"global_step":')
+        assert grouped()['saved']==2  # incomplete checkpoint cannot erase the last good state
+        (newer / 'trainer_state.json').write_text('{"global_step":8,"max_steps":100}')
+        assert grouped()['step']==8
+        (newer / 'trainer_state.json').write_text('{"global_step":8,"max_steps":100,"identity":{"arm":"A","updates_per_group":2}}')
+        saving = grouped()
+        assert saving['arm']=='A' and saving['step']==8 and saving['loss'] is None and 'eta' not in saving
         outside = home / 'outside.log'
         outside.write_text('| 5/10 [00:10<00:10, 2.00s/it]')
         log.unlink()
@@ -195,6 +314,6 @@ def verify(home):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, DSH_GPU_LAB_CONFIG=''):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, DSH_GPU_LAB_CONFIG='', DSH_GPU_LAB_RECORDS=''):
         verify(Path(tmp))
-    print('Offline checks passed: config, atomic node edits, probes, privacy, ETA, locks, queue, contention and expiry')
+    print('Offline checks passed: config, atomic node edits, probes, account isolation, privacy, ETA, locks, queue, exclusions, contention and expiry')

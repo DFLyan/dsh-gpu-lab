@@ -77,21 +77,113 @@ def describe_run(job, log, out):
         job['plan_hint'] = ids.pop()
 
 
+def worker_log(base, current):
+    # A worker may write progress to a separate stream and leave only warnings
+    # on stdout. Resolve an actual writable FD, never guess a path from rank.
+    if current and current.name == 'run.log':
+        return current
+    candidates = set()
+    try:
+        with os.scandir(base / 'fd') as entries:
+            for index, fd in enumerate(entries):
+                if index >= 256:
+                    return current  # incomplete enumeration cannot establish uniqueness
+                try:
+                    path = Path(os.readlink(fd.path))
+                    if path.name != 'run.log' or not re.fullmatch('[A-Z]', path.parent.name) or not allowed(path):
+                        continue
+                    info = (base / 'fdinfo' / fd.name).read_text()
+                    flags = re.search(r'(?m)^flags:\s*([0-7]+)$', info)
+                    if (flags and int(flags[1], 8) & os.O_ACCMODE in (os.O_WRONLY, os.O_RDWR)
+                            and path.is_file() and path.samefile(fd.path)):
+                        candidates.add(path)
+                except (OSError, ValueError, RuntimeError):
+                    continue
+    except OSError:
+        return current
+    return candidates.pop() if len(candidates) == 1 else current
+
+
+def group_progress(text, log, job, state):
+    # Read complete optimizer-group reports, not arbitrary n/N fractions or rollout bars.
+    from datetime import datetime
+    pattern = re.compile(r'''(?m)^(\d{4}-\d\d-\d\dT[0-9:.+-]{8,28}Z?) ([A-Z]) (\d{1,12})/(\d{1,12}) '''
+                         r'''\{['"]step['"]:\s*(\d{1,12}),[^\r\n]{0,1024}?['"]loss['"]:\s*([-+\d.eE]{1,32})[,}][^\r\n]{0,1024} group_s=(\d{1,6}(?:\.\d{1,8})?)\r?\n''')
+    if not log or ' group_s=' not in text:
+        return None
+    rows = pattern.findall(text)[-101:]
+    if not rows:
+        return None
+    stamp, arm, a, b, reported, loss, seconds = rows[-1]
+    step, total = int(a), int(b)
+    meta = (state or {}).get('identity') or {}
+    if (arm != log.parent.name or meta.get('arm', arm) != arm or a != reported or
+            not 0 < step <= total or
+            (job.get('total') and total != job['total'])):
+        return None
+    try:
+        end, value = datetime.fromisoformat(stamp).timestamp(), float(loss)
+    except (ValueError, OverflowError, OSError):
+        return None
+    if not -1e300 < value < 1e300 or float(seconds) <= 0:
+        return None
+    if end < (job.get('started_at') or 0) - 1 or not -60 <= time.time() - end <= 600:
+        return None
+    if step < (job.get('saved') or 0):
+        # The checkpoint is committed before the matching log line is flushed.
+        # Keep the confirmed identity and saved step, not the prior loss/ETA.
+        if (meta.get('arm') == arm and job['saved'] - step == meta.get('updates_per_group')
+                and time.time() - end <= 120):
+            job['arm'] = arm
+        return None
+    job.update(step=step, total=total, loss=f'{value:.7g}', arm=arm)
+    # A group can include several optimizer updates. Use measured elapsed time per
+    # step across a contiguous suffix, dropping previous attempts after a restart.
+    stride, last, start, count = meta.get('updates_per_group'), step, end, 0
+    for ts, branch, n, target, counter, _, duration in reversed(rows[:-1]):
+        diff = last - int(n)
+        if branch != arm or target != b or n != counter or diff <= 0 or (stride and stride != diff):
+            break
+        try:
+            t = datetime.fromisoformat(ts).timestamp()
+        except (ValueError, OverflowError, OSError):
+            break
+        if t >= start or float(duration) <= 0 or t < (job.get('started_at') or 0) - 1:
+            break
+        stride, last, start, count = diff, int(n), t, count + 1
+    if count >= 2:
+        job['basis'] = f'{count} groups · {stride} steps/group'
+        return (end - start) / (step - last)
+    return None
+
+
 def enrich(job, log, out, warnings):
     describe_run(job, log, out)
     text, modified = read_tail(log)
     job.update(log='log' if text else '', out='output' if out else '', step=None, loss=None)
+    state = None
     folder = allowed(out)
+    grouped = log and ' group_s=' in text and re.fullmatch('[A-Z]', log.parent.name)
+    if not out and grouped:
+        folder = allowed(log.parent)
     if folder and folder.is_dir():
         # Never follow checkpoint symlinks beyond an approved root.
         candidates = (p for p in folder.glob('checkpoint-*') if re.fullmatch(r'checkpoint-[0-9]{1,16}', p.name))
-        latest = max(candidates, key=lambda p: int(p.name[11:]), default=folder)
-        for location in (latest, folder):
+        recent = sorted(candidates, key=lambda p: int(p.name[11:]), reverse=True)[:8]
+        for location in (*recent, folder):
             content, _ = read_tail(location / 'trainer_state.json', 4194304)
             if not content:
                 continue
-            state = json.loads(content)
-            step, total = state.get('global_step'), state.get('max_steps')
+            try:
+                candidate = json.loads(content)
+                step, total = candidate.get('global_step'), candidate.get('max_steps')
+            except (ValueError, AttributeError):
+                continue
+            if (type(step) is not int or not 0 <= step < 2**53 or
+                    (positive(total) and step > total) or
+                    (location != folder and int(location.name[11:]) != step)):
+                continue
+            state = candidate
             if positive(total):
                 job['total'] = total
             if positive(step) or (type(step) is int and step == 0):
@@ -109,14 +201,20 @@ def enrich(job, log, out, warnings):
                 job['total'] = int(match[1])
     if not text:
         return
-    losses = re.findall(r'''['"]loss['"]:\s*['"]?([-+\d.eE]{1,32})''', text)
-    if losses:
-        job['loss'] = loss_text(float(losses[-1]))
+    if modified < (job.get('started_at') or 0) - 1 or not -60 <= time.time() - modified <= 600:
+        warnings.append(job['name'] + ' 日志过期或时间异常')
+        return
     if re.search(r'CUDA out of memory|ChildFailedError|Traceback \(most recent call last\)', text[-8192:]):
         warnings.append(job['name'] + ' 日志尾部含错误，需核查')
-    bars = re.findall(r'\|\s*(\d{1,15})/(\d{1,15})\s*\[[^\]\n\r]{0,256}?,\s*([\d.]{1,20})(s/it|it/s)(?:,|\])', text)
-    speed = None
-    if bars:
+    if not grouped:
+        losses = re.findall(r'''['"]loss['"]:\s*['"]?([-+\d.eE]{1,32})''', text)
+        if losses:
+            job['loss'] = loss_text(float(losses[-1]))
+    bars = train_bars(text)
+    speed = group_progress(text, log, job, state)
+    if grouped and 'arm' not in job:
+        warnings.append(job['name'] + ' 分组日志过期或与断点不一致')
+    if bars and not grouped:
         a, b, s, unit = bars[-1]
         step, total, rate = int(a), int(b), float(s)
         if (not job['total'] or total == job['total']) and (job['step'] or 0) <= step <= total:
@@ -128,12 +226,33 @@ def enrich(job, log, out, warnings):
     elif speed and 0 < speed < 86400 and job['step'] < job['total']:
         eta = int(time.time() + speed * (job['total'] - job['step']))
         if eta < 4102444800:
-            job.update(speed=round(speed, 4), eta=eta, basis='tqdm 实测速率')
+            job.update(speed=round(speed, 4), eta=eta, basis=job.get('basis','tqdm 实测速率'))
+
+
+def train_bars(text):
+    # Do not present loading, validation or dataset progress as optimizer steps.
+    lines = (line for line in text.splitlines() if not re.search(
+        r'loading|downloading|preparing|mapping|validation|evaluat|checkpoint shards|加载|评测', line, re.I))
+    return re.findall(r'\|\s*(\d{1,15})/(\d{1,15})\s*\[[^\]\n\r]{0,256}?,\s*(\d{1,12}(?:\.\d{1,8})?)(s/it|it/s)(?:,|\])', '\n'.join(lines))
+
+
+def account_scope(base):
+    # The probe runs on each node. Its own effective UID is the local/SSH
+    # account there; /proc directory ownership may instead be root.
+    try:
+        line = next(row for row in (base / 'status').read_bytes().splitlines() if row.startswith(b'Uid:'))
+        fields = line.split()[1:]
+        if len(fields) == 4 and all(value.isdigit() for value in fields):
+            return 'own' if all(int(value) == os.geteuid() for value in fields) else 'external'
+    except (OSError, StopIteration, ValueError):
+        pass
+    return 'unknown'
 
 
 def describe(pid):
     base = PROC / pid
-    pp = (base / 'stat').read_text().rsplit(')', 1)[1].split()[1]
+    fields = (base / 'stat').read_bytes().rsplit(b')', 1)[1].split()
+    pp, started = fields[1].decode(), int(fields[19])
     args = (base / 'cmdline').read_bytes().decode(errors='replace').split('\0')
     parent, log, out, maximum = pid, None, None, None
     # Only emit a short executable/script label; never export argv, paths or log lines.
@@ -144,7 +263,7 @@ def describe(pid):
         label = args[2].split('.')[-1]
     if not re.fullmatch(r'[\w.-]{1,80}', label):
         label = 'GPU process'
-    if int(pp) > 1:
+    if int(pp) > 1 and account_scope(PROC / pp) == 'own':
         launcher = (PROC / pp / 'cmdline').read_bytes()
         if any(x in launcher for x in (b'torchrun', b'torch.distributed.run', b'launch.py', b'accelerate', b'deepspeed')):
             parent = pp
@@ -158,6 +277,7 @@ def describe(pid):
                 log = allowed(path)
                 if log:
                     break
+        log = worker_log(base, log)
         for arg, following in zip(args, args[1:]):
             key, sep, value = arg.partition('=')
             if not sep:
@@ -166,6 +286,10 @@ def describe(pid):
                 out = allowed(Path(os.readlink(base / 'cwd')) / value if not value.startswith('/') else value)
             if key in ('trainer.max_steps', '--max_steps', '--max-steps') and re.fullmatch('[0-9]{1,15}', value):
                 maximum = int(value)
+    # Discard hints and log locations if credentials changed or the PID was reused.
+    if (account_scope(base) != 'own' or
+            int((base / 'stat').read_bytes().rsplit(b')', 1)[1].split()[19]) != started):
+        raise ValueError('process changed')
     return parent, label, log, out, maximum
 
 
@@ -205,13 +329,17 @@ def probe():
         card = cards[uuid]
         pid = str(int(pid))
         card['pids'].append(int(pid))
+        scope = account_scope(PROC / pid)
+        if scope != 'own':
+            card[scope] = card.get(scope, 0) + 1
+            continue
         try:
             parent, label, log, out, maximum = describe(pid)
         except Exception:
-            warnings.append('PID ' + pid + ' 元信息不完整')
-            parent, label, log, out, maximum = pid, 'GPU process', None, None, None
+            card['unknown'] = card.get('unknown', 0) + 1
+            continue
         key = (parent, label)
-        job = jobs.setdefault(key, dict(parent=parent, name=label, log='', out='', total=maximum, gpus=[], pids=[]))
+        job = jobs.setdefault(key, dict(ownAccount=True, parent=parent, name=label, log='', out='', total=maximum, gpus=[], pids=[]))
         old_log, old_out = sources.get(key, (None, None))
         sources[key] = (old_log or log, old_out or out)
         if card['i'] not in job['gpus']:

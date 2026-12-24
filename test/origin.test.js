@@ -34,6 +34,17 @@ test('legacy origin: original registration, exact IDs only, releases observation
   assert.equal(disposals(),1)
 })
 
+test('origin without a runtime call ID requires an exact original registration result', async () => {
+  const {ctx,events} = fixture()
+  const origin={action:'register',session:task.session,callId:''}
+  assert.deepEqual(await resolveOrigin(ctx,{...task,origin}),expected)
+  for (const override of [{action:'update'},{action:'reserve'},{session:'other'},{callId:'stale'}])
+    assert.equal(await resolveOrigin(ctx,{...task,origin:{...origin,...override}}),null)
+  assert.equal(await resolveOrigin(ctx,{...task,origin,created:task.created+1}),null)
+  events.length=4
+  assert.equal(await resolveOrigin(ctx,{...task,origin}),null)
+})
+
 test('origin: reject query, snapshot, conflicting calls, mismatched result, copied or synthetic prompts', async () => {
   for (const mutate of [
     f=>{f.events[3].data.arguments='{"action":"query"}'},

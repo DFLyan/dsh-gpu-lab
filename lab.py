@@ -83,7 +83,7 @@ def config():
     return read_nodes(config_path())[1]
 
 
-def save_nodes(args, tasks):
+def save_nodes(args, tasks, excluded=()):
     # store() holds the queue write transaction. Lock the stable directory inode
     # as well: different profiles can share a config file but not the same DB.
     hosts = validate_hosts(args.get('hosts'))
@@ -94,6 +94,9 @@ def save_nodes(args, tasks):
         fcntl.flock(directory, fcntl.LOCK_EX)
         revision, old = read_nodes(path, editing=True)
         require(args.get('revision') == revision, '节点配置已变更，请刷新后重试')
+        for vm in excluded:
+            require(vm in old and vm in hosts and old[vm].get('ssh') == hosts[vm].get('ssh'),
+                    '节点有 GPU 排除设置，请先解除再删除、改 ID 或更换 SSH 目标')
         for task in tasks.values():
             if task['status'] in ('pending', 'queued') or task['until']:
                 vm = task['vm']
@@ -139,10 +142,13 @@ def machine(item):
                     warnings=[f'采集失败 · {reason} · {type(exc).__name__}'])
 
 
-def conflict(task, tasks, machine_data, ttl=10):
+def conflict(task, tasks, machine_data, ttl=10, excluded=()):
     reasons = []
     now = time.time()
     ids = set(task['gpus'])
+    blocked = sorted(ids.intersection(excluded))
+    if blocked:
+        reasons.append('已排除 GPU ' + ', '.join(map(str, blocked)))
     if abs(now - machine_data.get('at', 0)) > 10 or machine_data['warnings']:
         reasons.append('采集异常或过期，拒绝预留')
     if not ids.issubset({c['i'] for c in machine_data['cards']}):
@@ -161,7 +167,10 @@ def conflict(task, tasks, machine_data, ttl=10):
         ahead = (other['created'], other['id']) < (task['created'], task['id'])
         scheduled = now < other['start'] <= now + max(ttl, task['minutes'] or 60) * 60
         waiting = other['start'] <= now and ahead and task['id'] not in other['depends']
-        if other['until'] > now or (other['status'] == 'queued' and (scheduled or waiting)):
+        # A blocked multi-GPU request cannot hold the other cards via FIFO,
+        # but changing policy never revokes a lease already granted.
+        eligible = other['status'] == 'queued' and not set(excluded).intersection(other['gpus'])
+        if other['until'] > now or (eligible and (scheduled or waiting)):
             reasons.append('与 ' + other['id'] + ' 的预留或队列冲突')
     if task['start'] > now:
         reasons.append('未到计划开始时间')
@@ -192,11 +201,37 @@ def edit_task(task, args, tasks, hosts):
     task['until'] = 0
 
 
-def store(args, session, hosts, configured=None):
+def validate_exclusions(value, nodes=None):
+    require(isinstance(value, dict) and len(value) <= 32, 'invalid_policy')
+    result = {}
+    for vm, ids in value.items():
+        require(isinstance(vm, str) and SAFE_ID.fullmatch(vm) and (nodes is None or vm in nodes), 'invalid_policy')
+        require(isinstance(ids, list) and len(ids) <= 256
+                and all(type(i) is int and 0 <= i <= 65535 for i in ids)
+                and len(ids) == len(set(ids)), 'invalid_policy')
+        if ids:
+            result[vm] = sorted(ids)
+    return result
+
+
+def read_policy(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_policy'").fetchone():
+        return dict(revision='0', excluded={})
+    row = db.execute('SELECT revision, excluded FROM gpu_policy WHERE singleton=1').fetchone()
+    require(row and isinstance(row[0], str) and re.fullmatch('[0-9a-f]{32}', row[0]), 'invalid_policy')
+    return dict(revision=row[0], excluded=validate_exclusions(json.loads(row[1], object_pairs_hook=unique_keys)))
+
+
+def store(args, session, hosts, configured=None, policy_out=None):
     action = args['action']
     readonly = action in ('query', 'snapshot', 'check')
+    if action == 'policy_save':
+        require(session == 'view' and set(args) == {'action', 'revision', 'excluded'}
+                and isinstance(args['revision'], str) and re.fullmatch('0|[0-9a-f]{32}', args['revision']), 'invalid_policy')
     if readonly and not DB.exists():
         require(action != 'check', '找不到计划')
+        if policy_out is not None:
+            policy_out.update(revision='0', excluded={})
         return []
     if not readonly:
         DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -207,6 +242,29 @@ def store(args, session, hosts, configured=None):
             # An invalid first edit must not leave an empty DB with no schema.
             db.execute('CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
         db.execute('BEGIN' if readonly else 'BEGIN IMMEDIATE')
+        policy = read_policy(db)
+        if action == 'policy_save':
+            require(args['revision'] == policy['revision'], 'policy_conflict')
+            nodes = config()
+            previous = policy['excluded']
+            excluded = validate_exclusions(args['excluded'], set(nodes) | set(previous))
+            # A hand-edited config can hide a node. Preserve or reduce its
+            # existing exclusions without accepting new devices for that ID.
+            for vm in excluded.keys() - nodes.keys():
+                require(set(excluded[vm]) <= set(previous[vm]), 'invalid_policy')
+            revision = uuid.uuid4().hex
+            db.execute('CREATE TABLE IF NOT EXISTS gpu_policy (singleton INTEGER PRIMARY KEY CHECK(singleton=1), '
+                       'revision TEXT NOT NULL, excluded TEXT NOT NULL)')
+            db.execute('INSERT OR REPLACE INTO gpu_policy VALUES (1, ?, ?)', (revision, json.dumps(excluded)))
+            db.commit()
+            return dict(revision=revision, excluded=excluded)
+        if policy_out is not None:
+            policy_out.update(policy)
+
+        def annotated(row):
+            hit = sorted(set(row['gpus']).intersection(policy['excluded'].get(row['vm'], ())))
+            return dict(row, excludedGpus=hit) if hit and row['status'] in ('pending', 'queued') else row
+
         tasks = {k: json.loads(v) for k, v in db.execute('SELECT id,body FROM tasks ORDER BY rowid DESC')}
         now = int(time.time())
         for task in tasks.values():
@@ -214,13 +272,13 @@ def store(args, session, hosts, configured=None):
                 task['until'] = 0
         if action == 'nodes_save':
             require(session == 'view', '仅允许通过界面维护节点')
-            result = save_nodes(args, tasks)
+            result = save_nodes(args, tasks, policy['excluded'])
             db.commit()
             return result
         if action in ('register', 'update', 'reserve') and configured is not None:
             require(configured == config(), '节点配置已变更，请重试')
         if action in ('snapshot', 'query'):
-            return [t for t in tasks.values() if not args.get('id') or args['id'] == t['id']]
+            return [annotated(t) for t in tasks.values() if not args.get('id') or args['id'] == t['id']]
         require(isinstance(session, str) and session, '需要会话身份')
         if action == 'register':
             task = dict(id=uuid.uuid4().hex[:12], session=session, created=time.time(), depends=[],
@@ -234,7 +292,7 @@ def store(args, session, hosts, configured=None):
             ttl = args.get('ttl', 10)
             require(type(ttl) is int and 1 <= ttl <= 60, '预留期限 1–60 分钟')
             require(task['vm'] in hosts, '主机已变更，请重新检查')
-            reasons = conflict(task, tasks, hosts[task['vm']], ttl)
+            reasons = conflict(task, tasks, hosts[task['vm']], ttl, policy['excluded'].get(task['vm'], ()))
             if other_lease:
                 reasons.append('已有其他会话预留该计划')
             if action == 'check' or reasons:
@@ -256,7 +314,7 @@ def store(args, session, hosts, configured=None):
         task.update(updated=now, editor=session)
         db.execute('INSERT OR REPLACE INTO tasks VALUES (?,?)', (task['id'], json.dumps(task)))
         db.commit()
-        return task
+        return annotated(task)
     finally:
         db.close()
 
@@ -265,10 +323,24 @@ def attach_titles(hosts, tasks):
     plans = {t['id']: t for t in tasks if t['status'] == 'queued'}
     running = set()
     for host in hosts.values():
+        # Each single-GPU arm must independently identify the same plan. Never
+        # infer the missing arms from occupancy, or persist observed runtime state.
+        host['jobs'] = [job for job in host['jobs'] if job.get('ownAccount') is True]
+        hints = {id(job): job.pop('plan_hint', None) for job in host['jobs']}
         for job in host['jobs']:
             job.pop('plan_id', None)
-            plan = plans.get(job.pop('plan_hint', None))
-            if plan and plan['vm'] == host['vm'] and set(plan['gpus']) == set(job['gpus']):
+            plan = plans.get(hints[id(job)])
+            if not plan or plan['vm'] != host['vm']:
+                continue
+            if 'at' in host and (not host.get('cards') or abs(time.time()-host['at']) > 30):
+                continue
+            devices = set(job['gpus'])
+            if len(devices) == 1 and job.get('arm') and len(plan['gpus']) > 1:
+                peers = [r for r in host['jobs'] if hints[id(r)] == plan['id']]
+                if (all(r.get('arm') and len(r['gpus']) == 1 and r['name'] == job['name'] for r in peers)
+                        and len({r['arm'] for r in peers}) == len({r['gpus'][0] for r in peers}) == len(peers)):
+                    devices = {r['gpus'][0] for r in peers}
+            if devices and set(plan['gpus']) == devices:
                 job.setdefault('summary', plan['name'])
                 job['plan_id'] = plan['id']
                 running.add(plan['id'])
@@ -328,10 +400,17 @@ def run(args, session):
         require(args.get('id') and rows and rows[0]['vm'] in configured, '计划或主机不存在')
         vm = rows[0]['vm']
         hosts[vm] = machine(configured[vm])
-    tasks = store(args, session, hosts, configured)
+    policy = {}
+    tasks = store(args, session, hosts, configured, policy)
+    if action == 'query' and args.get('_includePolicy') is True:
+        return dict(tasks=tasks[:100], total=len(tasks), excluded=policy['excluded'])
     if action == 'snapshot':
+        for vm, host in hosts.items():
+            excluded = set(policy['excluded'].get(vm, ()))
+            for card in host['cards']:
+                card['excluded'] = card['i'] in excluded
         tasks = attach_titles(hosts, tasks)
-        return dict(hosts=list(hosts.values()), tasks=tasks, research=research_snapshot(), at=int(time.time()))
+        return dict(hosts=list(hosts.values()), tasks=tasks, policy=policy, research=research_snapshot(), at=int(time.time()))
     return tasks
 
 

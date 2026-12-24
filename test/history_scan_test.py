@@ -63,6 +63,38 @@ class History(unittest.TestCase):
         self.assertNotIn('private',json.dumps(cache).lower())
         self.assertEqual(scan(self.root/'absent',{}),([],{},dict(scanned=0,reused=0,skipped=0)))
 
+    def test_numbered_sections_are_not_history(self):
+        self.file('WORKLOG.md', '''## BEV 训练
+计划 123456abcdef 结果：通过
+## RL 复核
+第一行
+第二行
+第三行
+记录计划 123456abcdef 训练完毕
+## 非RL 训练
+## Jev 验收
+- 2025-02-03 计划 123456abcdef 结果：通过
+## BEV 核验实验
+留存无编号记录
+''')
+        rows, cache, _ = scan(self.root,{})
+        self.assertEqual([r['name'] for r in rows],['BEV 核验实验'])
+        self.assertEqual(scan(self.root,cache)[0],rows)
+
+    def test_source_duplicates_but_distinct_dates(self):
+        self.file('reports/20260101_a.md','# BEV 训练\n精度验证')
+        self.file('plans/20260101_a.md','# BEV 训练\n精度验证')
+        self.file('reports/20260102_a.md','# BEV 训练\n精度验证')
+        self.file('reports/undated.md','# BEV 训练\n精度验证')
+        rows,_,_ = scan(self.root,{})
+        self.assertEqual([x['date'] for x in rows],['2026-01-02','2026-01-01'])
+
+    def test_section_label_is_not_a_second_study(self):
+        self.file('reports/test.md','## BEV 实验\n主线：BEV\n结果：验证通过\n## RL 复核\n主线：RL\n计划 123456abcdef 结果：通过')
+        rows,_,_ = scan(self.root,{})
+        self.assertEqual([x['source'] for x in rows],['reports/test.md:1'])
+        self.assertEqual(rows[0]['kind'],'result')
+
     def test_incremental_and_limits(self):
         path = self.file('WORKLOG.md','\n'.join(f'## RL 实验 {i}' for i in range(120)))
         self.file('plans/b.md','# BEV 实验')

@@ -1,6 +1,6 @@
 {
   "name": "dsh-gpu-lab",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publishConfig": {"access":"public", "registry":"https://registry.npmjs.org/"},
   "description": "GPU Lab for DeepSeek Harness: monitor NVIDIA GPUs, track training progress and coordinate advisory reservations across sessions.",
   "author": "DFLyan",
@@ -23,7 +23,7 @@
   "files": ["index.js", "client.js", "lab.py","origin.js", "probe.py", "ssh_nodes.py", "research.py", "research_scan.py","history_scan.py", "research_sync.py", "research.example.json", "locale/en.json", "locale/zh.json", "icon.svg", "cordis.patch.yml", "README.zh.md", "config.example.json"],
   "scripts": {
     "build": "node --check index.js && node --check client.js",
-    "test": "npm run build && python3 -IB verify.py && python3 -IB test/ssh_nodes_test.py && python3 -IB test/research_test.py && python3 -IB test/research_scan_test.py && python3 -IB test/history_scan_test.py && python3 -IB test/research_sync_test.py && node --test test/*.test.js"
+    "test": "npm run build && python3 -IB verify.py && python3 -IB test/account_test.py && python3 -IB test/ssh_nodes_test.py && python3 -IB test/research_test.py && python3 -IB test/research_scan_test.py && python3 -IB test/history_scan_test.py && python3 -IB test/research_sync_test.py && node --test test/*.test.js"
   },
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},
